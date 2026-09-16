@@ -1,6 +1,6 @@
 # Network-Packet-Monitor
 
-## Week3 : 프로젝트 시스템 설계
+## Week3 : 프로젝트 시스템 설계 (작성일 : 9/16)
 
 ### 공통 목표
 1. Github Repository 및 협업 환경 구축
