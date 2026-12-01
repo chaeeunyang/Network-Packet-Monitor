@@ -216,3 +216,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Network Packet Monitor local files
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+*.pcap
+*.pcapng
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
+htmlcov/
