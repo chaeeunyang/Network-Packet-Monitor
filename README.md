@@ -109,7 +109,7 @@ Packet Analysis 단계에서 준비한 특징 데이터를 활용하여 정상 �
 필요 조건
 1) Windows 10/11
 2) Python 3.11 이상
-3) Npcap ([Npcap](https://npcap.com/#download) 설치
+3) Npcap ([Npcap](https://npcap.com/#download)) 설치
 
 - 이후 CMD (명령 프롬프트)에서 다음 진행
   
