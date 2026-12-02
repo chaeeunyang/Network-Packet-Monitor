@@ -131,5 +131,5 @@ python -m uvicorn backend.main:app --reload
 streamlit run dashboard/app.py
 ```
 
-대시보드 주소는 `http://localhost:8501`, 백엔드 API 문서는 `http://127.0.0.1:8000/docs`입니다.
+대시보드 주소는 `http://localhost:8501`, 백엔드 API 문서는 `http://127.0.0.1:8000/docs`이다.
 
