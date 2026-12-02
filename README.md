@@ -106,20 +106,22 @@ Packet Analysis 단계에서 준비한 특징 데이터를 활용하여 정상 �
 - 사용자가 탐지 결과를 직관적으로 확인할 수 있는 화면 구성
 
 ## 로컬 대시보드 설치 및 실행
+필요 조건
+1) Windows 10/11
+2) Python 3.11 이상
+3) Npcap ([Npcap](https://npcap.com/#download) 설치
 
-Windows 10/11과 Python 3.11 이상이 필요합니다. Windows에서 Scapy로 패킷을 수집하려면 [Npcap](https://npcap.com/#download)도 설치해야 합니다.
-
-현재 애플리케이션 코드는 `app-integration` 브랜치에 있습니다. 이 브랜치를 복제한 뒤 의존성을 설치합니다.
-
+- 이후 CMD (명령 프롬프트)에서 다음 진행
+  
 ```powershell
-git clone --branch app-integration https://github.com/chaeeunyang/Network-Packet-Monitor.git
+git clone --branch https://github.com/chaeeunyang/Network-Packet-Monitor.git
 cd Network-Packet-Monitor
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-백엔드와 대시보드는 각각 별도 터미널에서 실행합니다.
+- 백엔드와 대시보드는 각각 별도 터미널에서 실행.
 
 ```powershell
 python -m uvicorn backend.main:app --reload
