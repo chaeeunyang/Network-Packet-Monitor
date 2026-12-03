@@ -1,0 +1,3 @@
+index,batch_id,detected_at,flow_id,timestamp,src_ip,src_port,dst_ip,dst_port,protocol,is_attack,verdict,predicted_label,actual_label,severity,confidence,attack_probability,flow_duration,flow_bytes_per_sec,flow_packets_per_sec
+0,20261203-005435-24c6ba,2026-12-02T15:54:35.837835Z,127.0.0.1-127.0.0.1-63429-18810-6,2026-12-03 00:53:57,127.0.0.1,63429,127.0.0.1,18810,6,true,ATTACK,BruteForce,,CRITICAL,0.4210,0.9935,1.5004838E7,0.2,0.4
+1,20261203-005435-24c6ba,2026-12-02T15:54:35.837835Z,127.0.0.1-127.0.0.1-63429-6412-6,2026-12-03 00:54:18,127.0.0.1,63429,127.0.0.1,6412,6,true,ATTACK,PortScan,,CRITICAL,0.6957,0.9658,0.0,0.0,0.0

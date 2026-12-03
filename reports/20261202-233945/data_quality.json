@@ -1,0 +1,49 @@
+{
+  "dataQuality" : {
+    "files" : [ "sample_cicids2017_train.csv" ],
+    "totalRows" : 4080,
+    "missingLabelRows" : 0,
+    "invalidValueRows" : 2,
+    "duplicateRows" : 80,
+    "benignSampledOutRows" : 0,
+    "finalRows" : 3998,
+    "rawLabelCounts" : {
+      "DoS GoldenEye" : 193,
+      "BENIGN" : 2215,
+      "DDoS" : 428,
+      "Web Attack � Brute Force" : 93,
+      "PortScan" : 280,
+      "DoS Hulk" : 629,
+      "FTP-Patator" : 168,
+      "Bot" : 74
+    },
+    "groupedLabelCounts" : {
+      "BENIGN" : 2169,
+      "DoS" : 805,
+      "DDoS" : 422,
+      "PortScan" : 275,
+      "BruteForce" : 164,
+      "WebAttack" : 93,
+      "Bot" : 70
+    },
+    "missingFeatures" : [ ]
+  },
+  "trainCounts" : {
+    "BENIGN" : 1735,
+    "DoS" : 644,
+    "DDoS" : 338,
+    "PortScan" : 220,
+    "BruteForce" : 131,
+    "WebAttack" : 74,
+    "Bot" : 56
+  },
+  "testCounts" : {
+    "BENIGN" : 434,
+    "DoS" : 161,
+    "DDoS" : 84,
+    "PortScan" : 55,
+    "BruteForce" : 33,
+    "WebAttack" : 19,
+    "Bot" : 14
+  }
+}

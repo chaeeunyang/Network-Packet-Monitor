@@ -1,0 +1,2 @@
+index,batch_id,detected_at,flow_id,timestamp,src_ip,src_port,dst_ip,dst_port,protocol,is_attack,verdict,predicted_label,actual_label,severity,confidence,attack_probability,flow_duration,flow_bytes_per_sec,flow_packets_per_sec
+0,20261203-130531-fc9f6f,2026-12-03T04:05:31.200402100Z,192.168.129.1-239.255.255.250-59211-1900-17,2026-12-03 13:05:09,192.168.129.1,59211,239.255.255.250,1900,17,true,ATTACK,DDoS,,CRITICAL,0.1916,0.7601,6010710.0,68.38,0.5

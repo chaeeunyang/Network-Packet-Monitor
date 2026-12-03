@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>네트워크 패킷 스니핑 및 침입 탐지 관제 시스템</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- 상단 헤더 -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">🛡️</div>
+      <div>
+        <h1>네트워크 패킷 스니핑 · 침입 탐지 관제</h1>
+        <p class="subtitle">CICIDS2017 Random Forest + 실시간 Flow 조립 + 스니핑 규칙 · 통계 복합 탐지</p>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <span id="serverBadge" class="pill pill-online">● 연결 확인 중</span>
+      <span id="captureBadge" class="pill pill-idle">⚪ 수집 대기</span>
+      <span id="modelBadge" class="pill pill-info">모델 로딩 중</span>
+
+      <label class="toggle-wrap" title="2초마다 실시간 데이터 자동 갱신">
+        <input type="checkbox" id="autoRefreshToggle" checked />
+        <span>자동 갱신 (2s)</span>
+      </label>
+
+      <button id="refreshBtn" class="btn btn-ghost">새로고침</button>
+      <button id="clearBtn" class="btn btn-danger-outline">이력 초기화</button>
+    </div>
+  </header>
+
+  <!-- 알림 토스트 영역 -->
+  <div id="toastArea" class="toast-area"></div>
+
+  <main class="container">
+    <!-- 상단 제어 패널 (실시간 패킷 수집 + 파일/시뮬레이션 분석) -->
+    <section class="control-grid">
+      <!-- 1. 실시간 로컬 패킷 수집 카드 -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>📡 실시간 로컬 패킷 수집</h2>
+            <p class="card-desc">네트워크 어댑터(Wi-Fi / 이더넷 / 루프백 / 시연용 시뮬레이터)에서 패킷을 수집해 실시간 Flow 및 스니핑 징후를 분석합니다.</p>
+          </div>
+          <span id="npcapBadge" class="tag">Npcap 확인 중</span>
+        </div>
+
+        <div class="type-tabs" id="ifaceTypeTabs">
+          <button class="type-tab active" data-type="ALL">전체</button>
+          <button class="type-tab" data-type="Simulation">시뮬레이터(시연용)</button>
+          <button class="type-tab" data-type="Wi-Fi">Wi-Fi</button>
+          <button class="type-tab" data-type="Ethernet">이더넷</button>
+          <button class="type-tab" data-type="Loopback">로컬 루프백</button>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="ifaceSelect">네트워크 어댑터 선택</label>
+            <select id="ifaceSelect" class="input"></select>
+          </div>
+          <label class="checkbox-inline" title="네트워크 카드가 본인 목적지가 아닌 패킷도 수집하도록 설정">
+            <input type="checkbox" id="promiscCheck" checked />
+            <span>Promiscuous 모드</span>
+          </label>
+        </div>
+
+        <div class="btn-row">
+          <button id="startCaptureBtn" class="btn btn-success flex-1">▶ 실시간 수집 시작</button>
+          <button id="stopCaptureBtn" class="btn btn-danger flex-1" disabled>■ 수집 중지 및 마감</button>
+        </div>
+
+        <div id="captureErrorBox" class="alert-box alert-error hidden"></div>
+
+        <div class="mini-stats">
+          <div><span>현재 어댑터</span><strong id="curIfaceText">-</strong></div>
+          <div><span>실시간 패킷</span><strong id="curPktText">0</strong></div>
+          <div><span>진행 중 Flow</span><strong id="curActiveFlowText">0</strong></div>
+          <div><span>완료된 Flow</span><strong id="curTotalFlowText">0</strong></div>
+        </div>
+      </div>
+
+      <!-- 2. 파일 업로드 & 시뮬레이션 패킷 전송 카드 -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>📂 파일 분석 · 공격 테스트 주입</h2>
+            <p class="card-desc">CICFlowMeter CSV 또는 Wireshark PCAP 파일을 업로드하거나, 테스트용 공격 트래픽을 즉시 주입해 탐지를 검증합니다.</p>
+          </div>
+        </div>
+
+        <div class="type-tabs" id="uploadModeTabs">
+          <button class="type-tab active" data-mode="csv">Flow CSV 분석 (.csv)</button>
+          <button class="type-tab" data-mode="pcap">패킷 캡처 분석 (.pcap)</button>
+          <button class="type-tab" data-mode="inject">즉시 공격 트래픽 테스트</button>
+        </div>
+
+        <!-- CSV / PCAP 업로드 폼 -->
+        <div id="fileUploadPane">
+          <div class="form-row">
+            <div class="form-group flex-1">
+              <label id="fileInputLabel" for="analysisFileInput">분석할 Flow CSV 파일 선택 (.csv)</label>
+              <input type="file" id="analysisFileInput" class="input" accept=".csv" />
+            </div>
+            <div class="form-group threshold-group">
+              <label for="thresholdInput">공격 임계값: <strong id="thresholdVal">0.50</strong></label>
+              <input type="range" id="thresholdInput" min="0.10" max="0.90" step="0.05" value="0.50" />
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="compatCheckBtn" class="btn btn-secondary">🔍 Feature 호환성 점검</button>
+            <button id="runFileDetectBtn" class="btn btn-primary flex-1">🚀 파일 침입 탐지 실행</button>
+          </div>
+        </div>
+
+        <!-- 단건/묶음 공격 시뮬레이션 주입 폼 -->
+        <div id="injectPane" class="hidden">
+          <p class="inject-help">실제 공격 툴 없이도 대표 공격 패턴의 Flow 데이터를 백엔드 모델에 즉시 전송해 탐지 반응과 대시보드 갱신을 테스트합니다.</p>
+          <div class="preset-grid">
+            <button class="btn btn-preset" data-preset="DDoS">💥 DDoS 공격 주입</button>
+            <button class="btn btn-preset" data-preset="PortScan">🔎 PortScan 정찰 주입</button>
+            <button class="btn btn-preset" data-preset="DoS">🔥 DoS Hulk 주입</button>
+            <button class="btn btn-preset" data-preset="BruteForce">🔐 BruteForce 주입</button>
+            <button class="btn btn-preset" data-preset="BENIGN">✅ 정상 웹 트래픽 주입</button>
+          </div>
+        </div>
+
+        <div id="uploadResultBox" class="result-banner hidden"></div>
+      </div>
+    </section>
+
+    <!-- 6대 핵심 KPI 요약 카드 -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">수집된 로컬 패킷</span>
+        <strong class="kpi-value" id="kpiPackets">0</strong>
+        <span class="kpi-sub" id="kpiPacketsSub">활성 Flow 0개</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">총 분석 Flow</span>
+        <strong class="kpi-value" id="kpiTotalFlows">0</strong>
+        <span class="kpi-sub" id="kpiBatchesSub">누적 배치 0건</span>
+      </div>
+      <div class="kpi-card kpi-benign">
+        <span class="kpi-label">정상 트래픽 (BENIGN)</span>
+        <strong class="kpi-value" id="kpiBenign">0</strong>
+        <span class="kpi-sub" id="kpiBenignRatio">0.0%</span>
+      </div>
+      <div class="kpi-card kpi-attack">
+        <span class="kpi-label">탐지된 공격 Flow</span>
+        <strong class="kpi-value" id="kpiAttack">0</strong>
+        <span class="kpi-sub" id="kpiAttackRatio">공격 비율 0.0%</span>
+      </div>
+      <div class="kpi-card kpi-warn">
+        <span class="kpi-label">스니핑 · 이상 이벤트</span>
+        <strong class="kpi-value" id="kpiAnomalies">0</strong>
+        <span class="kpi-sub">통계 · 규칙 · ML 통합</span>
+      </div>
+      <div class="kpi-card kpi-model">
+        <span class="kpi-label">탐지 모델 성능 (Macro F1)</span>
+        <strong class="kpi-value" id="kpiModelF1">-</strong>
+        <span class="kpi-sub" id="kpiModelAcc">Accuracy - | AUC -</span>
+      </div>
+    </section>
+
+    <!-- 시각화 차트 영역 -->
+    <section class="charts-grid">
+      <!-- 1. 실시간 PPS / Kbps 추이 -->
+      <div class="card chart-wide">
+        <div class="card-header compact">
+          <div>
+            <h3>📈 실시간 네트워크 트래픽 추이 (PPS / Kbps)</h3>
+            <span class="muted" id="trafficChartMeta">수집 윈도우 데이터를 기다리는 중...</span>
+          </div>
+          <div class="legend-inline">
+            <span><i class="dot dot-sky"></i>패킷/초 (PPS)</span>
+            <span><i class="dot dot-emerald"></i>전송률 (Kbps)</span>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="trafficLineCanvas" height="220"></canvas>
+        </div>
+      </div>
+
+      <!-- 2. 트래픽 / 공격 유형 도넛 차트 -->
+      <div class="card">
+        <div class="card-header compact">
+          <h3>🎯 트래픽 · 공격 유형 분포</h3>
+        </div>
+        <div class="donut-layout">
+          <canvas id="labelDonutCanvas" width="180" height="180"></canvas>
+          <div id="labelLegend" class="donut-legend"></div>
+        </div>
+      </div>
+
+      <!-- 3. 프로토콜 분포 & 심각도 등급 -->
+      <div class="card">
+        <div class="card-header compact">
+          <h3>📊 프로토콜 점유율 & 위험도 등급</h3>
+        </div>
+        <div class="split-bars">
+          <div>
+            <h4 class="sub-heading">프로토콜 비율 (실시간 윈도우)</h4>
+            <div id="protocolBars" class="bar-list"></div>
+          </div>
+          <div class="mt-12">
+            <h4 class="sub-heading">탐지 위험도 (Severity)</h4>
+            <div id="severityBars" class="bar-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. 상위 공격 의심 IP 및 타겟 포트 -->
+      <div class="card">
+        <div class="card-header compact">
+          <h3>🚨 주요 공격 출발지 IP & 타겟 포트</h3>
+          <span class="muted">클릭 시 아래 표 필터 적용</span>
+        </div>
+        <div class="top-lists">
+          <div>
+            <h4 class="sub-heading">의심 출발지 IP Top 5</h4>
+            <ul id="topSrcIpList" class="rank-list"></ul>
+          </div>
+          <div>
+            <h4 class="sub-heading">집중 타겟 포트 Top 5</h4>
+            <ul id="topDstPortList" class="rank-list"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 하단 상세 탭 영역 -->
+    <section class="card bottom-section">
+      <div class="main-tabs">
+        <button class="main-tab active" data-tab="anomaliesTab">🚨 통합 스니핑 · 이상 탐지 기록</button>
+        <button class="main-tab" data-tab="flowsTab">🔍 개별 Flow ML 판별 상세</button>
+        <button class="main-tab" data-tab="modelTab">🧠 모델 평가 지표 & 배치 다운로드</button>
+      </div>
+
+      <!-- 탭 1: 통합 이상 탐지 기록 (/anomalies) -->
+      <div id="anomaliesTab" class="tab-panel">
+        <div class="filter-bar">
+          <span class="filter-label">탐지 엔진 필터:</span>
+          <button class="chip active" data-source="">전체</button>
+          <button class="chip" data-source="SNIFFING_RULE">🕵️ 스니핑 · 정찰 규칙</button>
+          <button class="chip" data-source="CICIDS_RF_FLOW">🤖 CICIDS2017 ML Flow</button>
+          <button class="chip" data-source="STATISTICAL">📈 통계 급증 (Z-Score)</button>
+          <button class="chip" data-source="ISOLATION_FOREST">🌲 Isolation Forest</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>번호</th>
+                <th>탐지 시각</th>
+                <th>탐지 엔진</th>
+                <th>유형</th>
+                <th>심각도</th>
+                <th>출발지 → 목적지</th>
+                <th>상세 설명</th>
+                <th>신뢰도</th>
+              </tr>
+            </thead>
+            <tbody id="anomaliesTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 탭 2: 개별 Flow ML 판별 상세 (/api/v1/results) -->
+      <div id="flowsTab" class="tab-panel hidden">
+        <div class="filter-bar wrap">
+          <select id="flowAttackFilter" class="input input-sm">
+            <option value="">전체 (정상 + 공격)</option>
+            <option value="true">공격(ATTACK)만 보기</option>
+            <option value="false">정상(BENIGN)만 보기</option>
+          </select>
+
+          <select id="flowLabelFilter" class="input input-sm">
+            <option value="">모든 유형</option>
+            <option value="BENIGN">BENIGN</option>
+            <option value="DDoS">DDoS</option>
+            <option value="DoS">DoS</option>
+            <option value="PortScan">PortScan</option>
+            <option value="BruteForce">BruteForce</option>
+            <option value="WebAttack">WebAttack</option>
+            <option value="Bot">Bot</option>
+          </select>
+
+          <select id="flowSeverityFilter" class="input input-sm">
+            <option value="">모든 심각도</option>
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+            <option value="NONE">NONE</option>
+          </select>
+
+          <input type="text" id="flowSrcIpFilter" class="input input-sm" placeholder="출발지 IP 검색..." />
+          <input type="text" id="flowDstIpFilter" class="input input-sm" placeholder="목적지 IP 검색..." />
+          <button id="applyFlowFilterBtn" class="btn btn-primary btn-sm">검색</button>
+          <button id="resetFlowFilterBtn" class="btn btn-ghost btn-sm">초기화</button>
+
+          <div class="pagination">
+            <button id="prevPageBtn" class="btn btn-ghost btn-sm">◀ 이전</button>
+            <span id="pageInfoText">1 / 1</span>
+            <button id="nextPageBtn" class="btn btn-ghost btn-sm">다음 ▶</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table clickable-rows">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>판정</th>
+                <th>예측 유형</th>
+                <th>심각도</th>
+                <th>공격 확률</th>
+                <th>출발지 (IP:Port)</th>
+                <th>목적지 (IP:Port)</th>
+                <th>프로토콜</th>
+                <th>지속시간 (ms)</th>
+                <th>전송률 (B/s)</th>
+                <th>시각</th>
+              </tr>
+            </thead>
+            <tbody id="flowsTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 탭 3: 모델 평가 지표 & 배치 이력 -->
+      <div id="modelTab" class="tab-panel hidden">
+        <div class="model-section-grid">
+          <div>
+            <div class="section-title-row">
+              <h3>현재 로드된 머신러닝 모델 상세</h3>
+              <button id="reloadModelBtn" class="btn btn-secondary btn-sm">🔄 디스크에서 모델 리로드</button>
+            </div>
+            <div id="modelMetaCards" class="meta-cards"></div>
+            <details class="feature-details">
+              <summary id="featureSummaryTitle">학습에 사용된 Feature 목록 보기</summary>
+              <div id="featureTagList" class="tag-cloud"></div>
+            </details>
+          </div>
+
+          <div>
+            <h3>최근 탐지 배치(업로드/실시간 묶음) 이력 & CSV 내보내기</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>배치 ID</th>
+                    <th>입력 소스</th>
+                    <th>전체 Flow</th>
+                    <th>공격 건수</th>
+                    <th>소요 시간</th>
+                    <th>결과 다운로드</th>
+                  </tr>
+                </thead>
+                <tbody id="batchesTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 개별 Flow 클래스 확률 상세 모달 -->
+  <div id="flowModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modalTitle">Flow 상세 판별 결과</h3>
+        <button id="closeModalBtn" class="btn btn-ghost btn-sm">✕ 닫기</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

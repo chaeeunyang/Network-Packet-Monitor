@@ -1,0 +1,62 @@
+feature,importance
+"Init_Win_bytes_backward",7.104700
+"Init_Win_bytes_forward",7.034346
+"Idle Min",6.631985
+"Average Packet Size",6.132491
+"Fwd Packet Length Std",5.929373
+"Fwd IAT Max",5.657203
+"Idle Mean",5.076908
+"Flow IAT Max",4.942505
+"Bwd Packet Length Min",4.888100
+"Fwd IAT Min",4.850167
+"Fwd Packet Length Min",4.817653
+"Min Packet Length",4.444830
+"Max Packet Length",4.419164
+"Fwd IAT Total",4.203664
+"Bwd Packet Length Max",4.058327
+"Packet Length Variance",4.026917
+"Packet Length Mean",3.942361
+"Idle Std",3.939355
+"Idle Max",3.863936
+"Bwd IAT Total",3.773498
+"Bwd IAT Min",3.727928
+"FIN Flag Count",3.490032
+"Bwd Packet Length Std",3.363936
+"Bwd Packet Length Mean",3.163848
+"Packet Length Std",2.953609
+"Flow IAT Min",2.855014
+"Avg Fwd Segment Size",2.813125
+"Active Min",2.782074
+"Subflow Fwd Bytes",2.449526
+"Flow IAT Std",2.447481
+"Fwd Packet Length Mean",2.362380
+"Active Max",2.316691
+"Total Length of Fwd Packets",2.299005
+"Flow Duration",2.184425
+"Fwd IAT Mean",2.032684
+"Flow Bytes/s",1.885011
+"Subflow Bwd Bytes",1.740539
+"Total Fwd Packets",1.719757
+"Bwd IAT Std",1.700051
+"Fwd Packet Length Max",1.692493
+"Fwd IAT Std",1.691463
+"Fwd Packets/s",1.610549
+"Bwd Packets/s",1.516635
+"Flow IAT Mean",1.424645
+"Avg Bwd Segment Size",1.382366
+"Bwd IAT Max",1.363153
+"Fwd Header Length",1.220931
+"Total Length of Bwd Packets",1.210103
+"PSH Flag Count",1.055323
+"Subflow Fwd Packets",0.786188
+"Active Mean",0.755664
+"SYN Flag Count",0.592247
+"Flow Packets/s",0.537575
+"RST Flag Count",0.537424
+"Total Backward Packets",0.535187
+"Bwd Header Length",0.398863
+"Subflow Bwd Packets",0.394676
+"Bwd IAT Mean",0.253297
+"act_data_pkt_fwd",0.202765
+"Fwd PSH Flags",0.000000
+"Down/Up Ratio",0.000000

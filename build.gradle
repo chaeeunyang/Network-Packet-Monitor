@@ -1,0 +1,53 @@
+plugins {
+	id 'java'
+	id 'org.springframework.boot' version '4.2.0'
+	id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.capstone'
+version = '0.0.1-SNAPSHOT'
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(21)
+	}
+}
+
+repositories {
+	mavenCentral()
+}
+
+ext {
+	smileVersion = '3.1.1'
+	pcap4jVersion = '1.8.2'
+	sqliteVersion = '3.54.1.0'
+}
+
+dependencies {
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	implementation 'org.springframework.boot:spring-boot-starter-validation'
+	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+
+	// 머신러닝 라이브러리 (Random Forest 등)
+	implementation "com.github.haifengl:smile-core:${smileVersion}"
+
+	// 실시간 로컬 네트워크 패킷 수집 및 PCAP 파싱 (Npcap / libpcap 연동)
+	implementation "org.pcap4j:pcap4j-core:${pcap4jVersion}"
+	implementation "org.pcap4j:pcap4j-packetfactory-static:${pcap4jVersion}"
+
+	// 트래픽 통계 및 이상 탐지 이벤트 영속화 (SQLite)
+	implementation "org.xerial:sqlite-jdbc:${sqliteVersion}"
+
+	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+}
+
+tasks.register('printClasspath') {
+	doLast { println sourceSets.main.runtimeClasspath.asPath }
+}
