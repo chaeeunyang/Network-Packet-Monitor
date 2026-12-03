@@ -1,6 +1,6 @@
 # Detection UI (웹 관제 대시보드 내장 버전 — Spring Boot)
 
-기존 `detection`(순수 백엔드 버전)은 그대로 유지하고, 복사본에 **풀스택 통합 관제 웹 대시보드(`index.html`, `styles.css`, `app.js`)**를 내장한 버전입니다.
+**풀스택 통합 관제 웹 대시보드(`index.html`, `styles.css`, `app.js`)**를 내장한 버전입니다.
 
 ---
 
