@@ -11,6 +11,8 @@ cd ui1
 .\gradlew.bat bootRun --console=plain
 ```
 
+(cd는 파일 경로에 알맞게 수정할 것)
+
 브라우저에서 http://127.0.0.1:8080 으로 들어간다. 다른 프로그램이 8080을 쓰고 있으면 `$env:PORT=8081` 을 먼저 실행한 다음 띄우면 된다.
 
 실제 네트워크 카드(Wi-Fi, 이더넷, 루프백)에서 패킷을 잡으려면 Npcap이 깔려 있어야 하고, PowerShell을 관리자 권한으로 열어야 하는 경우가 많다. 루프백을 잡으려면 Npcap 설치할 때 "Support loopback traffic" 옵션을 체크해 둬야 한다. Npcap이 없어도 시뮬레이터(sim0), CSV 분석, 공격 테스트 주입은 전부 쓸 수 있다.
