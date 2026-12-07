@@ -734,60 +734,101 @@
     const profiles = {
       DDoS: {
         src_ip: "203.0.113.88", src_port: 53412, dst_ip: "192.168.10.100", dst_port: 80, Protocol: 6,
-        "Flow Duration": 18200000, tot_fwd_pkts: 5, tot_bwd_pkts: 4, totlen_fwd_pkts: 43, totlen_bwd_pkts: 11600,
-        fwd_pkt_len_max: 14, fwd_pkt_len_min: 6, fwd_pkt_len_mean: 8.6, fwd_pkt_len_std: 3.0,
-        bwd_pkt_len_max: 4350, bwd_pkt_len_min: 3, bwd_pkt_len_mean: 2900, bwd_pkt_len_std: 1160,
-        flow_byts_s: 640, flow_pkts_s: 0.5, "Flow IAT Mean": 2275000, "Flow IAT Std": 6500000, "Flow IAT Max": 14000000,
-        fwd_iat_tot: 16380000, "Fwd IAT Mean": 4095000, "Fwd IAT Std": 5850000, "Fwd IAT Max": 10920000,
-        pkt_len_min: 6, pkt_len_max: 4350, pkt_len_mean: 1293, pkt_len_std: 1390, pkt_len_var: 1932100,
-        ack_flag_cnt: 1, "Idle Mean": 14000000, "Idle Max": 16100000, "Idle Min": 11900000,
-        init_fwd_win_byts: 256, init_bwd_win_byts: 229, fwd_seg_size_min: 20
+        "Flow Duration": 1293792, tot_fwd_pkts: 3, tot_bwd_pkts: 7, totlen_fwd_pkts: 26, totlen_bwd_pkts: 11607,
+        fwd_pkt_len_max: 20, fwd_pkt_len_min: 0, fwd_pkt_len_mean: 8.6667, fwd_pkt_len_std: 10.2632,
+        bwd_pkt_len_max: 5840, bwd_pkt_len_min: 0, bwd_pkt_len_mean: 1658.1429, bwd_pkt_len_std: 2137.2971,
+        flow_byts_s: 8991.3989, flow_pkts_s: 7.7292,
+        "Flow IAT Mean": 143754.6667, "Flow IAT Std": 430865.8067, "Flow IAT Max": 1292730, "Flow IAT Min": 2,
+        fwd_iat_tot: 747, "Fwd IAT Mean": 373.5, "Fwd IAT Std": 523.9661, "Fwd IAT Max": 744, "Fwd IAT Min": 3,
+        bwd_iat_tot: 1293746, "Bwd IAT Mean": 215624.3333, "Bwd IAT Std": 527671.9348, "Bwd IAT Max": 1292730, "Bwd IAT Min": 2,
+        "Fwd PSH Flags": 0, fwd_header_len: 72, bwd_header_len: 152, fwd_pkts_s: 2.3188, bwd_pkts_s: 5.4105,
+        pkt_len_min: 0, pkt_len_max: 5840, pkt_len_mean: 1057.5455, pkt_len_std: 1853.4375, pkt_len_var: 3435230.673,
+        fin_flag_cnt: 0, syn_flag_cnt: 0, rst_flag_cnt: 0, psh_flag_cnt: 1, ack_flag_cnt: 0, urg_flag_cnt: 0,
+        down_up_ratio: 2, pkt_size_avg: 1163.3, fwd_seg_size_avg: 8.6667, bwd_seg_size_avg: 1658.1429,
+        subflow_fwd_pkts: 3, subflow_fwd_byts: 26, subflow_bwd_pkts: 7, subflow_bwd_byts: 11607,
+        init_fwd_win_byts: 8192, init_bwd_win_byts: 229, fwd_act_data_pkts: 2, fwd_seg_size_min: 20,
+        "Active Mean": 0, "Active Std": 0, "Active Max": 0, "Active Min": 0,
+        "Idle Mean": 0, "Idle Std": 0, "Idle Max": 0, "Idle Min": 0
       },
       PortScan: {
         src_ip: "198.51.100.23", src_port: 49201, dst_ip: "192.168.10.100", dst_port: 3306, Protocol: 6,
-        "Flow Duration": 62, tot_fwd_pkts: 1, tot_bwd_pkts: 1, totlen_fwd_pkts: 2, totlen_bwd_pkts: 6,
+        "Flow Duration": 102, tot_fwd_pkts: 1, tot_bwd_pkts: 1, totlen_fwd_pkts: 2, totlen_bwd_pkts: 6,
         fwd_pkt_len_max: 2, fwd_pkt_len_min: 2, fwd_pkt_len_mean: 2, fwd_pkt_len_std: 0,
         bwd_pkt_len_max: 6, bwd_pkt_len_min: 6, bwd_pkt_len_mean: 6, bwd_pkt_len_std: 0,
-        flow_byts_s: 129032, flow_pkts_s: 32258, "Flow IAT Mean": 62, "Flow IAT Std": 12, "Flow IAT Max": 62,
-        pkt_len_min: 2, pkt_len_max: 6, pkt_len_mean: 4, pkt_len_std: 2, pkt_len_var: 4,
-        syn_flag_cnt: 1, rst_flag_cnt: 1, psh_flag_cnt: 1, ack_flag_cnt: 1, "Fwd PSH Flags": 1,
-        init_fwd_win_byts: 1024, init_bwd_win_byts: 0, fwd_seg_size_min: 20
+        flow_byts_s: 78431.3726, flow_pkts_s: 19607.8431,
+        "Flow IAT Mean": 102, "Flow IAT Std": 0, "Flow IAT Max": 102, "Flow IAT Min": 102,
+        fwd_iat_tot: 0, "Fwd IAT Mean": 0, "Fwd IAT Std": 0, "Fwd IAT Max": 0, "Fwd IAT Min": 0,
+        bwd_iat_tot: 0, "Bwd IAT Mean": 0, "Bwd IAT Std": 0, "Bwd IAT Max": 0, "Bwd IAT Min": 0,
+        "Fwd PSH Flags": 0, fwd_header_len: 24, bwd_header_len: 20, fwd_pkts_s: 9803.9216, bwd_pkts_s: 9803.9216,
+        pkt_len_min: 2, pkt_len_max: 6, pkt_len_mean: 3.3333, pkt_len_std: 2.3094, pkt_len_var: 5.3333,
+        fin_flag_cnt: 0, syn_flag_cnt: 0, rst_flag_cnt: 0, psh_flag_cnt: 1, ack_flag_cnt: 0, urg_flag_cnt: 0,
+        down_up_ratio: 1, pkt_size_avg: 5, fwd_seg_size_avg: 2, bwd_seg_size_avg: 6,
+        subflow_fwd_pkts: 1, subflow_fwd_byts: 2, subflow_bwd_pkts: 1, subflow_bwd_byts: 6,
+        init_fwd_win_byts: 1024, init_bwd_win_byts: 0, fwd_act_data_pkts: 0, fwd_seg_size_min: 24,
+        "Active Mean": 0, "Active Std": 0, "Active Max": 0, "Active Min": 0,
+        "Idle Mean": 0, "Idle Std": 0, "Idle Max": 0, "Idle Min": 0
       },
       DoS: {
         src_ip: "192.0.2.99", src_port: 44120, dst_ip: "192.168.10.100", dst_port: 80, Protocol: 6,
-        "Flow Duration": 82000000, tot_fwd_pkts: 8, tot_bwd_pkts: 6, totlen_fwd_pkts: 496, totlen_bwd_pkts: 11580,
-        fwd_pkt_len_max: 99, fwd_pkt_len_min: 0, fwd_pkt_len_mean: 62, fwd_pkt_len_std: 21,
-        bwd_pkt_len_max: 2895, bwd_pkt_len_min: 0, bwd_pkt_len_mean: 1930, bwd_pkt_len_std: 772,
-        flow_byts_s: 147, flow_pkts_s: 0.17, "Flow IAT Mean": 6307000, "Flow IAT Std": 24000000, "Flow IAT Max": 65000000,
-        fwd_iat_tot: 73800000, "Fwd IAT Mean": 10540000, "Fwd IAT Std": 21600000, "Fwd IAT Max": 49200000,
-        pkt_len_min: 0, pkt_len_max: 2895, pkt_len_mean: 862, pkt_len_std: 926, pkt_len_var: 857476,
-        fin_flag_cnt: 1, ack_flag_cnt: 1, "Idle Mean": 65000000, "Idle Max": 74750000, "Idle Min": 55250000,
-        init_fwd_win_byts: 256, init_bwd_win_byts: 235, fwd_seg_size_min: 20
+        "Flow Duration": 1878, tot_fwd_pkts: 3, tot_bwd_pkts: 6, totlen_fwd_pkts: 382, totlen_bwd_pkts: 11595,
+        fwd_pkt_len_max: 382, fwd_pkt_len_min: 0, fwd_pkt_len_mean: 127.3333, fwd_pkt_len_std: 220.5478,
+        bwd_pkt_len_max: 4355, bwd_pkt_len_min: 0, bwd_pkt_len_mean: 1932.5, bwd_pkt_len_std: 2182.4683,
+        flow_byts_s: 6377529.286, flow_pkts_s: 4792.3323,
+        "Flow IAT Mean": 234.75, "Flow IAT Std": 229.1299, "Flow IAT Max": 577, "Flow IAT Min": 15,
+        fwd_iat_tot: 975, "Fwd IAT Mean": 487.5, "Fwd IAT Std": 265.165, "Fwd IAT Max": 675, "Fwd IAT Min": 300,
+        bwd_iat_tot: 1780, "Bwd IAT Mean": 356, "Bwd IAT Std": 399.7881, "Bwd IAT Max": 950, "Bwd IAT Min": 15,
+        "Fwd PSH Flags": 0, fwd_header_len: 104, bwd_header_len: 200, fwd_pkts_s: 1597.4441, bwd_pkts_s: 3194.8882,
+        pkt_len_min: 0, pkt_len_max: 4355, pkt_len_mean: 1197.7, pkt_len_std: 1886.3324, pkt_len_var: 3558249.789,
+        fin_flag_cnt: 0, syn_flag_cnt: 0, rst_flag_cnt: 0, psh_flag_cnt: 1, ack_flag_cnt: 0, urg_flag_cnt: 0,
+        down_up_ratio: 2, pkt_size_avg: 1330.7778, fwd_seg_size_avg: 127.3333, bwd_seg_size_avg: 1932.5,
+        subflow_fwd_pkts: 3, subflow_fwd_byts: 382, subflow_bwd_pkts: 6, subflow_bwd_byts: 11595,
+        init_fwd_win_byts: 29200, init_bwd_win_byts: 235, fwd_act_data_pkts: 1, fwd_seg_size_min: 32,
+        "Active Mean": 0, "Active Std": 0, "Active Max": 0, "Active Min": 0,
+        "Idle Mean": 0, "Idle Std": 0, "Idle Max": 0, "Idle Min": 0
       },
       BruteForce: {
         src_ip: "203.0.113.45", src_port: 39812, dst_ip: "192.168.10.101", dst_port: 21, Protocol: 6,
-        "Flow Duration": 4200000, tot_fwd_pkts: 9, tot_bwd_pkts: 15, totlen_fwd_pkts: 126, totlen_bwd_pkts: 270,
-        fwd_pkt_len_max: 22, fwd_pkt_len_min: 0, fwd_pkt_len_mean: 14, fwd_pkt_len_std: 5,
-        bwd_pkt_len_max: 27, bwd_pkt_len_min: 0, bwd_pkt_len_mean: 18, bwd_pkt_len_std: 7,
-        flow_byts_s: 94, flow_pkts_s: 5.7, "Flow IAT Mean": 182600, "Flow IAT Std": 650000, "Flow IAT Max": 2730000,
-        fwd_iat_tot: 3780000, "Fwd IAT Mean": 472500, "Fwd IAT Std": 585000, "Fwd IAT Max": 2520000,
-        pkt_len_min: 0, pkt_len_max: 27, pkt_len_mean: 16.5, pkt_len_std: 8.6, pkt_len_var: 74,
-        psh_flag_cnt: 1, ack_flag_cnt: 1, init_fwd_win_byts: 29200, init_bwd_win_byts: 227, fwd_seg_size_min: 20
+        "Flow Duration": 3302859, tot_fwd_pkts: 6, tot_bwd_pkts: 6, totlen_fwd_pkts: 36, totlen_bwd_pkts: 76,
+        fwd_pkt_len_max: 22, fwd_pkt_len_min: 0, fwd_pkt_len_mean: 6, fwd_pkt_len_std: 9.6333,
+        bwd_pkt_len_max: 34, bwd_pkt_len_min: 0, bwd_pkt_len_mean: 12.6667, bwd_pkt_len_std: 14.6788,
+        flow_byts_s: 33.91, flow_pkts_s: 3.6332,
+        "Flow IAT Mean": 300259.9091, "Flow IAT Std": 977989.9797, "Flow IAT Max": 3248752, "Flow IAT Min": 3,
+        fwd_iat_tot: 3302859, "Fwd IAT Mean": 660571.8, "Fwd IAT Std": 1471692.192, "Fwd IAT Max": 3293208, "Fwd IAT Min": 3,
+        bwd_iat_tot: 3302056, "Bwd IAT Mean": 660411.2, "Bwd IAT Std": 1447040.35, "Bwd IAT Max": 3248752, "Bwd IAT Min": 3,
+        "Fwd PSH Flags": 0, fwd_header_len: 200, bwd_header_len: 200, fwd_pkts_s: 1.8166, bwd_pkts_s: 1.8166,
+        pkt_len_min: 0, pkt_len_max: 34, pkt_len_mean: 8.6154, pkt_len_std: 12.0937, pkt_len_var: 146.2564,
+        fin_flag_cnt: 0, syn_flag_cnt: 0, rst_flag_cnt: 0, psh_flag_cnt: 1, ack_flag_cnt: 0, urg_flag_cnt: 0,
+        down_up_ratio: 1, pkt_size_avg: 9.3333, fwd_seg_size_avg: 6, bwd_seg_size_avg: 12.6667,
+        subflow_fwd_pkts: 6, subflow_fwd_byts: 36, subflow_bwd_pkts: 6, subflow_bwd_byts: 76,
+        init_fwd_win_byts: 29200, init_bwd_win_byts: 227, fwd_act_data_pkts: 2, fwd_seg_size_min: 32,
+        "Active Mean": 0, "Active Std": 0, "Active Max": 0, "Active Min": 0,
+        "Idle Mean": 0, "Idle Std": 0, "Idle Max": 0, "Idle Min": 0
       },
       BENIGN: {
         src_ip: "192.168.10.15", src_port: 51822, dst_ip: "192.168.10.100", dst_port: 443, Protocol: 6,
-        "Flow Duration": 115000, tot_fwd_pkts: 10, tot_bwd_pkts: 12, totlen_fwd_pkts: 950, totlen_bwd_pkts: 5040,
-        fwd_pkt_len_max: 152, fwd_pkt_len_min: 32, fwd_pkt_len_mean: 95, fwd_pkt_len_std: 33,
-        bwd_pkt_len_max: 630, bwd_pkt_len_min: 16, bwd_pkt_len_mean: 420, bwd_pkt_len_std: 168,
-        flow_byts_s: 52086, flow_pkts_s: 191, "Flow IAT Mean": 5476, "Flow IAT Std": 8500, "Flow IAT Max": 74750,
-        fwd_iat_tot: 103500, "Fwd IAT Mean": 11500, "Fwd IAT Std": 7650, "Fwd IAT Max": 69000,
-        pkt_len_min: 32, pkt_len_max: 630, pkt_len_mean: 272, pkt_len_std: 191, pkt_len_var: 36481,
-        psh_flag_cnt: 1, ack_flag_cnt: 1, fin_flag_cnt: 1,
-        init_fwd_win_byts: 29200, init_bwd_win_byts: 28960, fwd_seg_size_min: 20
+        "Flow Duration": 8439803, tot_fwd_pkts: 26, tot_bwd_pkts: 30, totlen_fwd_pkts: 831, totlen_bwd_pkts: 29479,
+        fwd_pkt_len_max: 249, fwd_pkt_len_min: 0, fwd_pkt_len_mean: 31.9615, fwd_pkt_len_std: 63.5116,
+        bwd_pkt_len_max: 2864, bwd_pkt_len_min: 0, bwd_pkt_len_mean: 982.6333, bwd_pkt_len_std: 945.5033,
+        flow_byts_s: 3591.3161, flow_pkts_s: 6.6352,
+        "Flow IAT Mean": 153450.9636, "Flow IAT Std": 847487.6334, "Flow IAT Max": 6000678, "Flow IAT Min": 1,
+        fwd_iat_tot: 6426835, "Fwd IAT Mean": 257073.4, "Fwd IAT Std": 1196848.8298, "Fwd IAT Max": 6000922, "Fwd IAT Min": 3,
+        bwd_iat_tot: 8389185, "Bwd IAT Mean": 289282.2414, "Bwd IAT Std": 1159789.0551, "Bwd IAT Max": 6000678, "Bwd IAT Min": 1,
+        "Fwd PSH Flags": 0, fwd_header_len: 540, bwd_header_len: 612, fwd_pkts_s: 3.0806, bwd_pkts_s: 3.5546,
+        pkt_len_min: 0, pkt_len_max: 2864, pkt_len_mean: 531.7544, pkt_len_std: 833.4769, pkt_len_var: 694683.7957,
+        fin_flag_cnt: 0, syn_flag_cnt: 0, rst_flag_cnt: 0, psh_flag_cnt: 1, ack_flag_cnt: 0, urg_flag_cnt: 0,
+        down_up_ratio: 1, pkt_size_avg: 541.25, fwd_seg_size_avg: 31.9615, bwd_seg_size_avg: 982.6333,
+        subflow_fwd_pkts: 26, subflow_fwd_byts: 831, subflow_bwd_pkts: 30, subflow_bwd_byts: 29479,
+        init_fwd_win_byts: 29200, init_bwd_win_byts: 70, fwd_act_data_pkts: 25, fwd_seg_size_min: 20,
+        "Active Mean": 426053, "Active Std": 0, "Active Max": 426053, "Active Min": 426053,
+        "Idle Mean": 6000678, "Idle Std": 0, "Idle Max": 6000678, "Idle Min": 6000678
       }
     };
     const base = profiles[kind] || profiles.BENIGN;
-    return [1, 2, 3].map((n) => ({ ...base, src_port: base.src_port + n }));
+    return [1, 2, 3].map((n) => ({
+      ...base,
+      src_port: base.src_port + n,
+      dst_port: kind === "PortScan" ? 3305 + n : base.dst_port
+    }));
   }
 
   // 초기 실행

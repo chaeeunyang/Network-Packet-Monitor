@@ -26,9 +26,12 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -43,6 +46,9 @@ public class DetectionService {
 
     private static final Logger log = LoggerFactory.getLogger(DetectionService.class);
     private static final Set<String> CRITICAL_TYPES = Set.of("DDoS", "Heartbleed", "Infiltration", "Bot");
+    private static final Set<Integer> LOCAL_DISCOVERY_UDP_PORTS = Set.of(
+            67, 68, 123, 137, 138, 1900, 3702, 5353, 5355
+    );
 
     private final ModelManager modelManager;
     private final DetectionHistoryStore historyStore;
@@ -114,6 +120,12 @@ public class DetectionService {
             int durIdx = indexOf(mapped, "Flow Duration");
             int bytsIdx = indexOf(mapped, "Flow Bytes/s");
             int pktsIdx = indexOf(mapped, "Flow Packets/s");
+            int fwdPktsIdx = indexOf(mapped, "Total Fwd Packets");
+            int bwdPktsIdx = indexOf(mapped, "Total Backward Packets");
+            int fwdLenIdx = indexOf(mapped, "Total Length of Fwd Packets");
+            int bwdLenIdx = indexOf(mapped, "Total Length of Bwd Packets");
+            int synIdx = indexOf(mapped, "SYN Flag Count");
+            int rstIdx = indexOf(mapped, "RST Flag Count");
 
             String[] fields;
             while ((fields = reader.next()) != null) {
@@ -128,6 +140,9 @@ public class DetectionService {
                     x[j] = v;
                 }
                 featureRows.add(x);
+
+                double totPkts = zeroIfNan(rawDblAt(fields, fwdPktsIdx)) + zeroIfNan(rawDblAt(fields, bwdPktsIdx));
+                double totBytes = zeroIfNan(rawDblAt(fields, fwdLenIdx)) + zeroIfNan(rawDblAt(fields, bwdLenIdx));
                 metas.add(new RawMeta(
                         strAt(fields, flowIdIdx),
                         strAt(fields, tsIdx),
@@ -139,7 +154,11 @@ public class DetectionService {
                         labelIdx >= 0 ? LabelMapper.group(strAt(fields, labelIdx)) : null,
                         dblAt(fields, durIdx),
                         dblAt(fields, bytsIdx),
-                        dblAt(fields, pktsIdx)));
+                        dblAt(fields, pktsIdx),
+                        totPkts,
+                        totBytes,
+                        zeroIfNan(rawDblAt(fields, synIdx)),
+                        zeroIfNan(rawDblAt(fields, rstIdx))));
             }
         }
 
@@ -191,6 +210,12 @@ public class DetectionService {
                 x[j] = v;
             }
             featureRows.add(x);
+
+            double totPkts = zeroIfNan(objToDouble(canonicalMap.get("Total Fwd Packets")))
+                    + zeroIfNan(objToDouble(canonicalMap.get("Total Backward Packets")));
+            double totBytes = zeroIfNan(objToDouble(canonicalMap.get("Total Length of Fwd Packets")))
+                    + zeroIfNan(objToDouble(canonicalMap.get("Total Length of Bwd Packets")));
+
             metas.add(new RawMeta(
                     objToStr(canonicalMap.get(FeatureSchema.FLOW_ID)),
                     objToStr(canonicalMap.get(FeatureSchema.TIMESTAMP)),
@@ -202,7 +227,11 @@ public class DetectionService {
                     LabelMapper.group(objToStr(canonicalMap.get(FeatureSchema.LABEL))),
                     objToNullableDouble(canonicalMap.get("Flow Duration")),
                     objToNullableDouble(canonicalMap.get("Flow Bytes/s")),
-                    objToNullableDouble(canonicalMap.get("Flow Packets/s"))));
+                    objToNullableDouble(canonicalMap.get("Flow Packets/s")),
+                    totPkts,
+                    totBytes,
+                    zeroIfNan(objToDouble(canonicalMap.get("SYN Flag Count"))),
+                    zeroIfNan(objToDouble(canonicalMap.get("RST Flag Count")))));
         }
 
         String srcName = request.sourceName() != null && !request.sourceName().isBlank()
@@ -240,34 +269,83 @@ public class DetectionService {
         int n = featureRows.size();
         FlowPrediction[] predArray = new FlowPrediction[n];
 
+        String lowerSrc = sourceName == null ? "" : sourceName.toLowerCase(Locale.ROOT);
+        boolean isLiveCapture = lowerSrc.startsWith("live-");
+        boolean isSimCapture = "live-sim0".equals(lowerSrc);
+        boolean isPcapFile = lowerSrc.endsWith(".pcap") || lowerSrc.endsWith(".pcapng") || lowerSrc.endsWith(".cap");
+        boolean applyDomainGuardrails = isLiveCapture || isPcapFile;
+
+        // 배치/윈도우 내 호스트별 목적지 포트 다양성 및 동일 IP 쌍 Flow 빈도 계산 (실시간 오탐 보정용)
+        Map<String, Set<Integer>> distinctPortsBySrc = new HashMap<>();
+        Map<String, Integer> pairFlowCounts = new HashMap<>();
+        if (applyDomainGuardrails) {
+            for (RawMeta m : metas) {
+                if (m.srcIp != null && m.dstPort != null && m.dstPort > 0) {
+                    distinctPortsBySrc.computeIfAbsent(m.srcIp, k -> new HashSet<>()).add(m.dstPort);
+                }
+                if (m.srcIp != null && m.dstIp != null) {
+                    pairFlowCounts.merge(m.srcIp + "->" + m.dstIp, 1, Integer::sum);
+                }
+            }
+        }
+
         IntStream.range(0, n).parallel().forEach(i -> {
             double[] proba = bundle.predictProba(featureRows.get(i));
+            RawMeta m = metas.get(i);
+
             double benignProb = (benignIdx >= 0 && benignIdx < proba.length) ? proba[benignIdx] : 0.0;
-            double attackProb = clamp01(1.0 - benignProb);
-            boolean isAttack = attackProb >= threshold;
+            int bestAtkIdx = bestAttackIndex(proba, benignIdx);
+            double bestAtkProb = bestAtkIdx >= 0 ? proba[bestAtkIdx] : 0.0;
+            double rawAttackProb = clamp01(1.0 - benignProb);
+
+            // 다중 클래스 분산 불확실성 보정:
+            // 8개 공격 클래스에 작은 확률이 흩어져 1 - P(BENIGN) 만 높아진 경우(실제 최다 득표 클래스는 BENIGN 인 경우) 오탐 방지
+            boolean isAttack = rawAttackProb >= threshold
+                    && (threshold < 0.45 || benignIdx < 0 || bestAtkProb >= benignProb);
+
+            String candidateAttackLabel = bestAtkIdx >= 0 ? classes.get(bestAtkIdx) : "BENIGN";
+
+            if (isAttack && applyDomainGuardrails && m.actualLabel == null) {
+                int distinctPorts = m.srcIp != null
+                        ? distinctPortsBySrc.getOrDefault(m.srcIp, Set.of()).size() : 0;
+                int pairFlows = (m.srcIp != null && m.dstIp != null)
+                        ? pairFlowCounts.getOrDefault(m.srcIp + "->" + m.dstIp, 1) : 1;
+
+                if (shouldSuppressLiveFalsePositive(
+                        m, candidateAttackLabel, bestAtkProb, benignProb,
+                        distinctPorts, pairFlows, isLiveCapture && !isSimCapture)) {
+                    isAttack = false;
+                }
+            }
 
             int chosenIdx;
+            double effectiveAttackProb;
             if (!isAttack && benignIdx >= 0) {
                 chosenIdx = benignIdx;
+                // 가드레일에 의해 정상으로 보정된 경우 대시보드 표시 확률도 일관되게 보정
+                effectiveAttackProb = rawAttackProb >= threshold ? Math.min(rawAttackProb, threshold * 0.65) : rawAttackProb;
             } else {
-                chosenIdx = bestAttackIndex(proba, benignIdx);
+                chosenIdx = bestAtkIdx >= 0 ? bestAtkIdx : 0;
+                effectiveAttackProb = rawAttackProb;
             }
+
             String predictedLabel = classes.get(chosenIdx);
-            double confidence = clamp01(proba[chosenIdx]);
+            double confidence = !isAttack && benignIdx >= 0
+                    ? Math.max(clamp01(proba[chosenIdx]), clamp01(1.0 - effectiveAttackProb))
+                    : clamp01(proba[chosenIdx]);
             String verdict = isAttack ? "ATTACK" : "BENIGN";
-            String severity = computeSeverity(isAttack, predictedLabel, attackProb);
+            String severity = computeSeverity(isAttack, predictedLabel, effectiveAttackProb);
 
             Map<String, Double> probMap = new LinkedHashMap<>();
             for (int c = 0; c < classes.size(); c++) {
                 probMap.put(classes.get(c), round4(proba[c]));
             }
 
-            RawMeta m = metas.get(i);
             predArray[i] = new FlowPrediction(
                     i, batchId, now,
                     m.flowId, m.timestamp, m.srcIp, m.srcPort, m.dstIp, m.dstPort, m.protocol,
                     isAttack, verdict, predictedLabel, m.actualLabel, severity,
-                    round4(confidence), round4(attackProb), probMap,
+                    round4(confidence), round4(effectiveAttackProb), probMap,
                     m.flowDuration, m.flowBytesPerSec, m.flowPacketsPerSec);
         });
 
@@ -317,6 +395,106 @@ public class DetectionService {
                 batchId, sourceName, summary.totalFlows(), summary.attackCount(),
                 String.format("%.1f", summary.attackRatio() * 100), elapsedMs);
         return response;
+    }
+
+    /**
+     * 실환경(Windows / 로컬 루프백 / Wi-Fi) 실시간 캡처 및 PCAP 분석에서
+     * CICIDS2017 실험실 환경과의 도메인 차이(MTU 64KB 루프백, OS 백그라운드 멀티캐스트, 단일 HTTPS 연결 등)로 발생하는 오탐을 억제한다.
+     */
+    private static boolean shouldSuppressLiveFalsePositive(
+            RawMeta m,
+            String candidateAttack,
+            double bestAtkProb,
+            double benignProb,
+            int distinctPortsFromSrc,
+            int pairFlows,
+            boolean isRealNicLive) {
+
+        double pkts = m.totPkts;
+        double bytes = m.totBytes;
+        double pps = m.flowPacketsPerSec != null ? m.flowPacketsPerSec : 0.0;
+
+        // 1. 다중 클래스 분산 불확실성: 최고 공격 클래스 단일 확률이 45% 미만이면 신뢰 불가
+        if (bestAtkProb < 0.45) {
+            return true;
+        }
+
+        // 2. OS 표준 멀티캐스트 / 브로드캐스트 / 링크로컬 탐색 트래픽 (mDNS, SSDP, LLMNR, NBNS, DHCP, NTP)
+        int proto = m.protocol != null ? m.protocol : 0;
+        int dp = m.dstPort != null ? m.dstPort : 0;
+        int sp = m.srcPort != null ? m.srcPort : 0;
+        if (isMulticastBroadcastOrLinkLocal(m.dstIp) || isMulticastBroadcastOrLinkLocal(m.srcIp)) {
+            if (pkts <= 100 && pps < 300.0) {
+                return true;
+            }
+        }
+        if (proto == 17 && (LOCAL_DISCOVERY_UDP_PORTS.contains(dp) || LOCAL_DISCOVERY_UDP_PORTS.contains(sp))) {
+            if (pkts <= 80 && pps < 250.0) {
+                return true;
+            }
+        }
+
+        // 3. 로컬 루프백(127.0.0.1 / ::1) 개발 서버 · 대시보드 폴링 · 프로세스 간 IPC 트래픽
+        //    루프백은 64KB 대형 세그먼트와 수 마이크로초 IAT 로 인해 이더넷 기반 CICIDS2017 트리와 분포가 다름.
+        //    실제 다중 포트 스캔(>=6개 포트)이나 대량 연결 폭주(>=18개 Flow 또는 고빈도 소형 패킷 플러딩)가 아니면 정상 처리.
+        if (isLoopback(m.srcIp) && isLoopback(m.dstIp)) {
+            boolean portScanBehavior = distinctPortsFromSrc >= 6;
+            boolean connectionBurst = pairFlows >= 18;
+            double avgBytesPerPkt = pkts > 0 ? bytes / pkts : 0.0;
+            boolean packetFlood = pps >= 800.0 && pkts >= 100 && avgBytesPerPkt < 100.0;
+            if (!portScanBehavior && !connectionBurst && !packetFlood) {
+                return true;
+            }
+        }
+
+        // 4. PortScan 맥락 검증: 단일/소수 포트(1~4개) 정상 연결이면서 SYN->RST 거절 프로브가 아니면 포트 스캔이 아님
+        if ("PortScan".equals(candidateAttack)) {
+            boolean synRstProbe = m.synFlag >= 1.0 && m.rstFlag >= 1.0 && bytes <= 32.0 && pkts <= 4.0;
+            if (distinctPortsFromSrc < 5 && !synRstProbe) {
+                return true;
+            }
+        }
+
+        // 5. 실제 로컬 NIC(Wi-Fi/Ethernet) 실시간 캡처에서의 일상적인 소량 웹(HTTPS/QUIC/HTTP) · DNS 클라이언트 통신 보호
+        if (isRealNicLive) {
+            boolean commonWebOrDns = dp == 443 || dp == 80 || dp == 53 || sp == 443 || sp == 80 || sp == 53;
+            if (commonWebOrDns && pairFlows <= 4 && distinctPortsFromSrc < 5 && pps < 180.0 && pkts <= 60) {
+                // 단일 일반 웹/DNS 소량 세션은 매우 높은 단일 공격 확신도(>=0.82)가 아닌 한 정상으로 유지
+                if (bestAtkProb < 0.82) {
+                    return true;
+                }
+            }
+            // 페이로드 없는 소수 패킷 TCP 종료/Keep-Alive 잔여 연결이 DoS/DDoS/BruteForce 로 오분류되는 현상 억제
+            if (bytes == 0.0 && pkts <= 6 && pairFlows <= 3 && distinctPortsFromSrc < 5 && m.rstFlag == 0.0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static boolean isLoopback(String ip) {
+        return ip != null && (ip.startsWith("127.") || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip));
+    }
+
+    private static boolean isMulticastBroadcastOrLinkLocal(String ip) {
+        if (ip == null || ip.isEmpty()) return false;
+        if ("255.255.255.255".equals(ip) || ip.endsWith(".255") || ip.startsWith("169.254.")) {
+            return true;
+        }
+        String lower = ip.toLowerCase(Locale.ROOT);
+        if ((lower.startsWith("ff") || lower.startsWith("fe80:")) && lower.contains(":")) {
+            return true;
+        }
+        int dot = ip.indexOf('.');
+        if (dot > 0) {
+            try {
+                int first = Integer.parseInt(ip.substring(0, dot));
+                return first >= 224 && first <= 239;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return false;
     }
 
     static CompatibilityReport buildCompatibility(String[] rawHeader, List<String> requiredFeatures) {
@@ -456,10 +634,18 @@ public class DetectionService {
         }
     }
 
+    private static double rawDblAt(String[] fields, int idx) {
+        if (idx < 0 || idx >= fields.length) return Double.NaN;
+        return CsvReader.parseNumber(fields[idx]);
+    }
+
     private static Double dblAt(String[] fields, int idx) {
-        if (idx < 0 || idx >= fields.length) return null;
-        double v = CsvReader.parseNumber(fields[idx]);
+        double v = rawDblAt(fields, idx);
         return Double.isNaN(v) ? null : round2(v);
+    }
+
+    private static double zeroIfNan(double v) {
+        return Double.isNaN(v) ? 0.0 : v;
     }
 
     private static double objToDouble(Object o) {
@@ -516,6 +702,10 @@ public class DetectionService {
             String actualLabel,
             Double flowDuration,
             Double flowBytesPerSec,
-            Double flowPacketsPerSec) {
+            Double flowPacketsPerSec,
+            double totPkts,
+            double totBytes,
+            double synFlag,
+            double rstFlag) {
     }
 }

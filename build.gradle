@@ -48,6 +48,10 @@ tasks.named('test') {
 	useJUnitPlatform()
 }
 
+tasks.named('bootRun') {
+	jvmArgs '-Xmx4g'
+}
+
 tasks.register('printClasspath') {
 	doLast { println sourceSets.main.runtimeClasspath.asPath }
 }

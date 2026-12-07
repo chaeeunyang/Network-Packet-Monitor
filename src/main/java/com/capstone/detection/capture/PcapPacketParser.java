@@ -55,18 +55,21 @@ public final class PcapPacketParser {
         String srcIp = null;
         String dstIp = null;
         int ipProto = 0;
+        int ipHdrLen = 20;
 
         IpV4Packet ipv4 = packet.get(IpV4Packet.class);
         if (ipv4 != null) {
             srcIp = ipv4.getHeader().getSrcAddr().getHostAddress();
             dstIp = ipv4.getHeader().getDstAddr().getHostAddress();
             ipProto = ipv4.getHeader().getProtocol().value() & 0xFF;
+            ipHdrLen = Math.max(20, ipv4.getHeader().length());
         } else {
             IpV6Packet ipv6 = packet.get(IpV6Packet.class);
             if (ipv6 != null) {
                 srcIp = ipv6.getHeader().getSrcAddr().getHostAddress();
                 dstIp = ipv6.getHeader().getDstAddr().getHostAddress();
                 ipProto = ipv6.getHeader().getNextHeader().value() & 0xFF;
+                ipHdrLen = Math.max(40, ipv6.getHeader().length());
             }
         }
 
@@ -101,8 +104,10 @@ public final class PcapPacketParser {
         if (udp != null) {
             UdpPacket.UdpHeader uh = udp.getHeader();
             int payloadLen = udp.getPayload() != null ? udp.getPayload().length() : 0;
+            // CICFlowMeter / CICIDS2017 호환: UDP 헤더 길이는 IP 헤더 기준(기본 20B)으로 기록됨
+            int hdrLen = Math.max(ipHdrLen, uh.length());
             return new ParsedPacket(
-                    timestampMicros, "UDP", 17, totalLen, payloadLen, uh.length(),
+                    timestampMicros, "UDP", 17, totalLen, payloadLen, hdrLen,
                     srcIp, uh.getSrcPort().valueAsInt(), dstIp, uh.getDstPort().valueAsInt(),
                     false, false, false, false, false, false, false, false, -1,
                     false, null, null, null);

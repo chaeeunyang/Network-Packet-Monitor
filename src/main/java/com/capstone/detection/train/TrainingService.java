@@ -83,7 +83,7 @@ public class TrainingService {
 
         // 2. 층화 분할 (모든 실험에서 동일한 분할 사용 → 공정한 비교)
         int[][] split = stratifiedSplit(ds.y(), classes.size(), opt.testRatio(), opt.seed());
-        int[] trainIdx = capPerClass(split[0], ds.y(), classes.size(), opt.maxTrainPerClass(), opt.seed());
+        int[] trainIdx = capPerClass(split[0], ds.y(), classes.size(), benignIndex, opt.maxTrainPerClass(), opt.seed());
         int[] testIdx = split[1];
         Map<String, Long> trainCounts = countByClass(trainIdx, ds.y(), classes);
         Map<String, Long> testCounts = countByClass(testIdx, ds.y(), classes);
@@ -279,18 +279,24 @@ public class TrainingService {
                 test.stream().mapToInt(Integer::intValue).toArray()};
     }
 
-    /** 학습 데이터에서 클래스당 표본 수를 maxPerClass 로 제한 (무작위 언더샘플링). */
-    static int[] capPerClass(int[] idx, int[] y, int k, int maxPerClass, long seed) {
+    /**
+     * 학습 데이터에서 공격 클래스당 표본 수를 maxPerClass 로 제한하되,
+     * BENIGN 은 공격 총합보다 적게 축소되어 사전확률(Prior)이 역전되지 않도록 최대 4배(최소 180,000건)까지 허용한다.
+     */
+    static int[] capPerClass(int[] idx, int[] y, int k, int benignIndex, int maxPerClass, long seed) {
         if (maxPerClass <= 0) return idx;
+        int benignCap = Math.max(maxPerClass * 4, 180_000);
         List<List<Integer>> byClass = new ArrayList<>();
         for (int c = 0; c < k; c++) byClass.add(new ArrayList<>());
         for (int i : idx) byClass.get(y[i]).add(i);
         Random rnd = new Random(seed + 1);
         List<Integer> out = new ArrayList<>();
-        for (List<Integer> list : byClass) {
-            if (list.size() > maxPerClass) {
+        for (int c = 0; c < k; c++) {
+            List<Integer> list = byClass.get(c);
+            int limit = (c == benignIndex) ? benignCap : maxPerClass;
+            if (list.size() > limit) {
                 java.util.Collections.shuffle(list, rnd);
-                out.addAll(list.subList(0, maxPerClass));
+                out.addAll(list.subList(0, limit));
             } else {
                 out.addAll(list);
             }

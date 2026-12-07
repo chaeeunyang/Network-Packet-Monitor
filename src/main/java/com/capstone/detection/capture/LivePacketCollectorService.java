@@ -71,6 +71,9 @@ public class LivePacketCollectorService {
     private volatile boolean currentPromiscuous = true;
     private volatile String captureError;
     private volatile Instant startedAt;
+    private volatile Boolean cachedNpcapAvailable;
+    private volatile List<NetworkInterfaceInfo> cachedInterfaces;
+    private volatile long lastInterfaceRefreshMillis = 0L;
 
     // 현재 윈도우 카운터
     private final Object windowLock = new Object();
@@ -113,21 +116,44 @@ public class LivePacketCollectorService {
     }
 
     public boolean isNpcapAvailable() {
-        try {
-            Pcaps.findAllDevs();
-            return true;
-        } catch (Throwable t) {
-            return false;
+        Boolean cached = this.cachedNpcapAvailable;
+        if (cached != null) {
+            return cached;
         }
+        refreshNativeInterfacesWithTimeout();
+        Boolean after = this.cachedNpcapAvailable;
+        return after != null && after;
     }
 
     /**
      * 사용 가능한 로컬 네트워크 어댑터 목록을 조회한다 (Npcap 미설치/시연 환경용 sim0 포함).
      */
     public List<NetworkInterfaceInfo> listInterfaces() {
+        long now = System.currentTimeMillis();
+        List<NetworkInterfaceInfo> existing = this.cachedInterfaces;
+        if (existing != null && (now - lastInterfaceRefreshMillis) < 30_000L) {
+            return existing;
+        }
+        return refreshNativeInterfacesWithTimeout();
+    }
+
+    private synchronized List<NetworkInterfaceInfo> refreshNativeInterfacesWithTimeout() {
+        long now = System.currentTimeMillis();
+        if (cachedInterfaces != null && (now - lastInterfaceRefreshMillis) < 10_000L) {
+            return cachedInterfaces;
+        }
         List<NetworkInterfaceInfo> result = new ArrayList<>();
+        java.util.concurrent.CompletableFuture<List<PcapNetworkInterface>> future =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return Pcaps.findAllDevs();
+                    } catch (Throwable t) {
+                        throw new RuntimeException(t);
+                    }
+                });
         try {
-            List<PcapNetworkInterface> devs = Pcaps.findAllDevs();
+            List<PcapNetworkInterface> devs = future.get(2500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            this.cachedNpcapAvailable = true;
             if (devs != null) {
                 for (PcapNetworkInterface dev : devs) {
                     String name = dev.getName();
@@ -161,7 +187,10 @@ public class LivePacketCollectorService {
                 }
             }
         } catch (Throwable t) {
-            log.warn("네이티브 패킷 캡처 드라이버(Npcap/libpcap) 조회 불가: {}", t.getMessage());
+            if (this.cachedNpcapAvailable == null) {
+                this.cachedNpcapAvailable = false;
+            }
+            log.warn("네이티브 패킷 캡처 드라이버(Npcap/libpcap) 조회 지연 또는 불가: {}", t.getMessage());
         }
 
         // 시연/발표 및 Npcap 미설치 환경에서도 전 파이프라인을 즉시 검증할 수 있는 가상 인터페이스 제공
@@ -172,7 +201,10 @@ public class LivePacketCollectorService {
                 List.of("192.168.10.100"),
                 false,
                 true));
-        return result;
+        List<NetworkInterfaceInfo> immutable = List.copyOf(result);
+        this.cachedInterfaces = immutable;
+        this.lastInterfaceRefreshMillis = System.currentTimeMillis();
+        return immutable;
     }
 
     /**
@@ -186,10 +218,12 @@ public class LivePacketCollectorService {
             throw new IllegalArgumentException("네트워크 인터페이스 이름이 비어 있습니다.");
         }
 
-        List<NetworkInterfaceInfo> available = listInterfaces();
-        boolean exists = available.stream().anyMatch(i -> i.name().equals(interfaceName));
-        if (!exists) {
-            throw new IllegalArgumentException("유효하지 않은 네트워크 인터페이스입니다: " + interfaceName);
+        if (!SIMULATOR_INTERFACE.equalsIgnoreCase(interfaceName)) {
+            List<NetworkInterfaceInfo> available = listInterfaces();
+            boolean exists = available.stream().anyMatch(i -> i.name().equals(interfaceName));
+            if (!exists) {
+                throw new IllegalArgumentException("유효하지 않은 네트워크 인터페이스입니다: " + interfaceName);
+            }
         }
 
         this.currentInterface = interfaceName;
@@ -421,42 +455,50 @@ public class LivePacketCollectorService {
         try {
             while (running.get()) {
                 long baseMicros = nowMicros();
-                // 정상 웹/DNS 양방향 패킷 생성
+                // 정상 웹(HTTPS) 양방향 핸드셰이크 + 데이터 + FIN 정상 종료 패킷 생성
                 int srcPort = 40000 + rnd.nextInt(15000);
                 String clientIp = "192.168.10." + (10 + rnd.nextInt(15));
-                ingestPacket(new ParsedPacket(baseMicros, "TCP", 6, 74, 0, 20,
+                ingestPacket(new ParsedPacket(baseMicros, "TCP", 6, 74, 0, 32,
                         clientIp, srcPort, "192.168.10.100", 443,
-                        false, true, false, false, false, false, false, false, 29200,
+                        false, true, false, false, false, false, false, false, 64240,
                         false, null, null, null));
-                ingestPacket(new ParsedPacket(baseMicros + 1500, "TCP", 6, 180, 126, 20,
-                        clientIp, srcPort, "192.168.10.100", 443,
-                        false, false, false, true, true, false, false, false, 29200,
-                        false, null, null, null));
-                ingestPacket(new ParsedPacket(baseMicros + 4500, "TCP", 6, 620, 566, 20,
+                ingestPacket(new ParsedPacket(baseMicros + 1200, "TCP", 6, 74, 0, 32,
                         "192.168.10.100", 443, clientIp, srcPort,
-                        false, false, false, true, true, false, false, false, 28960,
+                        false, true, false, false, true, false, false, false, 65535,
                         false, null, null, null));
-                ingestPacket(new ParsedPacket(baseMicros + 9000, "TCP", 6, 54, 0, 20,
+                ingestPacket(new ParsedPacket(baseMicros + 3500, "TCP", 6, 380, 340, 20,
                         clientIp, srcPort, "192.168.10.100", 443,
-                        false, false, true, false, true, false, false, false, 29200,
+                        false, false, false, true, true, false, false, false, 512,
+                        false, null, null, null));
+                ingestPacket(new ParsedPacket(baseMicros + 18500, "TCP", 6, 1260, 1220, 20,
+                        "192.168.10.100", 443, clientIp, srcPort,
+                        false, false, false, true, true, false, false, false, 512,
+                        false, null, null, null));
+                ingestPacket(new ParsedPacket(baseMicros + 45000, "TCP", 6, 54, 0, 20,
+                        clientIp, srcPort, "192.168.10.100", 443,
+                        true, false, false, false, true, false, false, false, 512,
+                        false, null, null, null));
+                ingestPacket(new ParsedPacket(baseMicros + 46200, "TCP", 6, 54, 0, 20,
+                        "192.168.10.100", 443, clientIp, srcPort,
+                        true, false, false, false, true, false, false, false, 512,
                         false, null, null, null));
 
                 cycle++;
-                // 매 25 사이클마다 포트 스캔 시뮬레이션
-                if (cycle % 25 == 10) {
+                // 매 45 사이클(약 9초)마다 포트 스캔 시뮬레이션
+                if (cycle % 45 == 20) {
                     for (int p = 20; p < 42; p++) {
-                        ingestPacket(new ParsedPacket(baseMicros + p * 20L, "TCP", 6, 60, 2, 20,
+                        ingestPacket(new ParsedPacket(baseMicros + p * 20L, "TCP", 6, 60, 0, 24,
                                 "203.0.113.77", 52000 + p, "192.168.10.100", p,
-                                false, true, false, true, false, false, false, false, 1024,
+                                false, true, false, false, false, false, false, false, 1024,
                                 false, null, null, null));
-                        ingestPacket(new ParsedPacket(baseMicros + p * 20L + 10L, "TCP", 6, 60, 6, 20,
+                        ingestPacket(new ParsedPacket(baseMicros + p * 20L + 15L, "TCP", 6, 54, 0, 20,
                                 "192.168.10.100", p, "203.0.113.77", 52000 + p,
                                 false, false, true, false, true, false, false, false, 0,
                                 false, null, null, null));
                     }
                 }
-                // 매 40 사이클마다 ARP 스푸핑(패킷 스니핑 의심) 시뮬레이션
-                if (cycle % 40 == 20) {
+                // 매 75 사이클(약 15초)마다 ARP 스푸핑(패킷 스니핑 의심) 시뮬레이션
+                if (cycle % 75 == 35) {
                     String spoofMac = (cycle / 40) % 2 == 0 ? "de:ad:be:ef:99:99" : "aa:bb:cc:00:00:01";
                     ingestPacket(new ParsedPacket(baseMicros, "ARP", 0, 60, 0, 28,
                             "192.168.10.1", 0, "192.168.10.100", 0,

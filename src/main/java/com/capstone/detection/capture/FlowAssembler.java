@@ -8,15 +8,33 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 개별 패킷들을 양방향 5-Tuple(IP/Port/Protocol) 기준으로 묶어 Flow 를 생성하고,
- * CICFlowMeter / CICIDS2017 호환 Feature 맵으로 변환한다.
+ * CICFlowMeter v3 / CICIDS2017 호환 Feature 맵으로 변환한다.
+ *
+ * <ul>
+ *   <li>CICIDS2017 규격 일치: 미관측 TCP Window 는 -1 유지 (0으로 클램핑 시 PortScan RST 오탐 방지)</li>
+ *   <li>CICFlowMeter v3 플래그 규격 일치: FIN/SYN/RST/PSH/ACK/URG/CWE/ECE 및 Fwd PSH 는 이진 존재 여부(0/1)</li>
+ *   <li>중간 합류(mid-stream) 연결의 방향 정규화(클라이언트 임시 포트 → 서버 서비스 포트)</li>
+ *   <li>TCP FIN/RST 종료 직후 도착하는 후속 ACK 흡수(유예 시간) 및 무의미한 중간 고아 ACK 단편 제거</li>
+ * </ul>
  */
 public class FlowAssembler {
 
     /** CICFlowMeter 기본 Idle 판정 임계값: 5초 (5,000,000 us) */
     private static final long ACTIVITY_TIMEOUT_MICROS = 5_000_000L;
+    /** TCP FIN/RST 종료 이후 후속 ACK/재전송 흡수 유예 시간: 1.2초 */
+    private static final long TCP_CLOSE_GRACE_MICROS = 1_200_000L;
+
+    private static final Set<Integer> COMMON_SERVER_PORTS = Set.of(
+            20, 21, 22, 23, 25, 53, 67, 68, 80, 88, 110, 123, 135, 137, 138, 139,
+            143, 161, 389, 443, 445, 465, 514, 587, 636, 993, 995,
+            1433, 1521, 1900, 3000, 3306, 3389, 5000, 5173, 5228, 5353, 5355,
+            5432, 5672, 6379, 8000, 8080, 8081, 8443, 8888, 9000, 9090, 9200, 27017
+    );
+
     private static final DateTimeFormatter TS_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
@@ -30,7 +48,7 @@ public class FlowAssembler {
     }
 
     /**
-     * 패킷 1개를 반영한다. TCP FIN/RST 또는 최대 지속 시간 도달로 즉시 완료된 Flow 가 있으면 반환한다.
+     * 패킷 1개를 반영한다. 기존 Flow 가 타임아웃/최대 지속시간/새 SYN 재사용으로 마감되면 반환한다.
      */
     public synchronized Map<String, Object> accept(ParsedPacket pkt) {
         if (!pkt.isIpFlowCandidate()) {
@@ -39,54 +57,60 @@ public class FlowAssembler {
         String key = canonicalKey(pkt.srcIp(), pkt.srcPort(), pkt.dstIp(), pkt.dstPort(), pkt.ipProtocolNumber());
         FlowState state = activeFlows.get(key);
 
-        if (state != null && (pkt.timestampMicros() - state.lastSeenMicros > idleTimeoutMicros
-                || pkt.timestampMicros() - state.firstSeenMicros >= maxDurationMicros)) {
-            activeFlows.remove(key);
-            Map<String, Object> finished = state.toFeatureMap();
-            FlowState next = new FlowState(pkt);
-            activeFlows.put(key, next);
-            return finished;
-        }
+        if (state != null) {
+            long idleGap = pkt.timestampMicros() - state.lastSeenMicros;
+            long totalDur = pkt.timestampMicros() - state.firstSeenMicros;
+            boolean closeGraceExpired = state.closingSinceMicros >= 0
+                    && (pkt.timestampMicros() - state.closingSinceMicros >= TCP_CLOSE_GRACE_MICROS);
+            boolean newSynAfterClose = state.closingSinceMicros >= 0 && pkt.syn() && !pkt.ack();
 
-        if (state == null) {
-            state = new FlowState(pkt);
-            activeFlows.put(key, state);
-        } else {
+            if (idleGap > idleTimeoutMicros || totalDur >= maxDurationMicros || closeGraceExpired || newSynAfterClose) {
+                activeFlows.remove(key);
+                Map<String, Object> finished = state.isMidStreamNoiseFragment() ? null : state.toFeatureMap();
+                FlowState next = new FlowState(pkt);
+                activeFlows.put(key, next);
+                return finished;
+            }
+
             state.addPacket(pkt);
+            return null;
         }
 
-        // TCP 종료 플래그(RST 또는 양방향 FIN 이후)이고 최소 2패킷 이상이면 Flow 마감
-        if ((pkt.rst() || state.finCount >= 2) && state.totalPackets() >= 2) {
-            activeFlows.remove(key);
-            return state.toFeatureMap();
-        }
+        FlowState created = new FlowState(pkt);
+        activeFlows.put(key, created);
         return null;
     }
 
     /**
-     * 비활성 타임아웃이 지났거나 최대 지속 시간을 넘긴 Flow 들을 꺼내 Feature 맵 리스트로 반환한다.
+     * 비활성 타임아웃, 종료 유예 시간, 또는 최대 지속 시간을 넘긴 Flow 들을 꺼내 Feature 맵 리스트로 반환한다.
      */
     public synchronized List<Map<String, Object>> flushExpired(long nowMicros) {
         List<Map<String, Object>> completed = new ArrayList<>();
         Iterator<Map.Entry<String, FlowState>> it = activeFlows.entrySet().iterator();
         while (it.hasNext()) {
             FlowState st = it.next().getValue();
-            if (nowMicros - st.lastSeenMicros >= idleTimeoutMicros
-                    || nowMicros - st.firstSeenMicros >= maxDurationMicros) {
+            boolean expired = (nowMicros - st.lastSeenMicros >= idleTimeoutMicros)
+                    || (nowMicros - st.firstSeenMicros >= maxDurationMicros)
+                    || (st.closingSinceMicros >= 0 && nowMicros - st.lastSeenMicros >= TCP_CLOSE_GRACE_MICROS);
+            if (expired) {
                 it.remove();
-                completed.add(st.toFeatureMap());
+                if (!st.isMidStreamNoiseFragment()) {
+                    completed.add(st.toFeatureMap());
+                }
             }
         }
         return completed;
     }
 
     /**
-     * 수집 종료 또는 오프라인 PCAP 분석 완료 시 남아 있는 모든 Flow 를 배출한다.
+     * 수집 종료 또는 오프라인 PCAP 분석 완료 시 남아 있는 유효 Flow 를 배출한다.
      */
     public synchronized List<Map<String, Object>> flushAll() {
         List<Map<String, Object>> all = new ArrayList<>(activeFlows.size());
         for (FlowState st : activeFlows.values()) {
-            all.add(st.toFeatureMap());
+            if (!st.isMidStreamNoiseFragment()) {
+                all.add(st.toFeatureMap());
+            }
         }
         activeFlows.clear();
         return all;
@@ -102,6 +126,23 @@ public class FlowAssembler {
         return (sideA.compareTo(sideB) <= 0)
                 ? sideA + "<->" + sideB + "/" + proto
                 : sideB + "<->" + sideA + "/" + proto;
+    }
+
+    private static boolean shouldSwapMidStreamDirection(ParsedPacket first) {
+        // 명시적 연결 시작 SYN(ACK 없음) 패킷이면 송신자가 확실한 클라이언트(Forward)
+        if ("TCP".equals(first.protocolType()) && first.syn() && !first.ack()) {
+            return false;
+        }
+        // SYN+ACK 패킷이면 송신자가 서버이므로 방향 반전
+        if ("TCP".equals(first.protocolType()) && first.syn() && first.ack()) {
+            return true;
+        }
+        int sp = first.srcPort();
+        int dp = first.dstPort();
+        boolean srcIsServer = (sp > 0 && sp < 1024) || COMMON_SERVER_PORTS.contains(sp);
+        boolean dstIsServer = (dp > 0 && dp < 1024) || COMMON_SERVER_PORTS.contains(dp);
+        // 서버 서비스 포트 -> 클라이언트 임시 포트(>=10240) 응답 패킷부터 캡처된 경우 정규화
+        return srcIsServer && !dstIsServer && dp >= 10240;
     }
 
     // ---------------------------------------------------------------- 통계 누적용 내부 클래스
@@ -139,7 +180,9 @@ public class FlowAssembler {
         final int dstPort;
         final int protocol;
         final long firstSeenMicros;
+        final boolean sawInitialSyn;
         long lastSeenMicros;
+        long closingSinceMicros = -1L;
 
         long lastFwdMicros = -1;
         long lastBwdMicros = -1;
@@ -168,16 +211,22 @@ public class FlowAssembler {
         final RunningStats idleStats = new RunningStats();
 
         FlowState(ParsedPacket first) {
-            this.srcIp = first.srcIp();
-            this.srcPort = first.srcPort();
-            this.dstIp = first.dstIp();
-            this.dstPort = first.dstPort();
+            boolean swap = shouldSwapMidStreamDirection(first);
+            this.srcIp = swap ? first.dstIp() : first.srcIp();
+            this.srcPort = swap ? first.dstPort() : first.srcPort();
+            this.dstIp = swap ? first.srcIp() : first.dstIp();
+            this.dstPort = swap ? first.srcPort() : first.dstPort();
             this.protocol = first.ipProtocolNumber();
             this.firstSeenMicros = first.timestampMicros();
             this.lastSeenMicros = first.timestampMicros();
             this.activeStartMicros = first.timestampMicros();
             this.lastActiveMicros = first.timestampMicros();
-            applyPacket(first, true);
+            this.sawInitialSyn = "TCP".equals(first.protocolType()) && first.syn();
+
+            // CICFlowMeter v3 BasicFlow 호환: 초기 패킷 길이가 pktStats 에 선반영되는 특성 재현
+            allLen.add(Math.max(0, first.payloadLength()));
+            applyPacket(first, !swap);
+            updateClosingState(first, first.timestampMicros());
         }
 
         void addPacket(ParsedPacket pkt) {
@@ -198,6 +247,13 @@ public class FlowAssembler {
 
             boolean forward = srcIp.equals(pkt.srcIp()) && srcPort == pkt.srcPort();
             applyPacket(pkt, forward);
+            updateClosingState(pkt, ts);
+        }
+
+        private void updateClosingState(ParsedPacket pkt, long ts) {
+            if (protocol == 6 && closingSinceMicros < 0 && (pkt.rst() || finCount >= 2)) {
+                closingSinceMicros = ts;
+            }
         }
 
         private void applyPacket(ParsedPacket pkt, boolean forward) {
@@ -244,6 +300,26 @@ public class FlowAssembler {
 
         long totalPackets() {
             return fwdPackets + bwdPackets;
+        }
+
+        /**
+         * 캡처 시작 전 이미 맺어져 있던 기존 TCP 세션에서 흘러나온 순수 Keep-Alive / 잔여 ACK·FIN 단편인지 판별.
+         * (SYN 없이 페이로드가 0바이트이고 패킷 수가 4개 이하인 제어 단편은 독립 Flow 로 볼 수 없으며 PortScan 오탐의 주원인임)
+         */
+        boolean isMidStreamNoiseFragment() {
+            if (protocol != 6) {
+                return false;
+            }
+            double payloadSum = fwdLen.sum + bwdLen.sum;
+            if (!sawInitialSyn && synCount == 0 && payloadSum == 0.0 && totalPackets() <= 4) {
+                // 단, ACK 없는 순수 FIN/NULL/Xmas 스캔 패킷(ackCount == 0)은 보존
+                return ackCount > 0;
+            }
+            return false;
+        }
+
+        private static double flagPresence(long cnt) {
+            return cnt > 0 ? 1.0 : 0.0;
         }
 
         Map<String, Object> toFeatureMap() {
@@ -300,10 +376,10 @@ public class FlowAssembler {
             m.put("Bwd IAT Max", bwdIat.maxOrZero());
             m.put("Bwd IAT Min", bwdIat.minOrZero());
 
-            m.put("Fwd PSH Flags", (double) fwdPshFlags);
-            m.put("Bwd PSH Flags", (double) bwdPshFlags);
-            m.put("Fwd URG Flags", (double) fwdUrgFlags);
-            m.put("Bwd URG Flags", (double) bwdUrgFlags);
+            m.put("Fwd PSH Flags", flagPresence(fwdPshFlags));
+            m.put("Bwd PSH Flags", flagPresence(bwdPshFlags));
+            m.put("Fwd URG Flags", flagPresence(fwdUrgFlags));
+            m.put("Bwd URG Flags", flagPresence(bwdUrgFlags));
 
             m.put("Fwd Header Length", (double) fwdHeaderBytes);
             m.put("Bwd Header Length", (double) bwdHeaderBytes);
@@ -316,17 +392,17 @@ public class FlowAssembler {
             m.put("Packet Length Std", allLen.stdOrZero());
             m.put("Packet Length Variance", allLen.varianceOrZero());
 
-            m.put("FIN Flag Count", (double) finCount);
-            m.put("SYN Flag Count", (double) synCount);
-            m.put("RST Flag Count", (double) rstCount);
-            m.put("PSH Flag Count", (double) pshCount);
-            m.put("ACK Flag Count", (double) ackCount);
-            m.put("URG Flag Count", (double) urgCount);
-            m.put("CWE Flag Count", (double) cweCount);
-            m.put("ECE Flag Count", (double) eceCount);
+            m.put("FIN Flag Count", flagPresence(finCount));
+            m.put("SYN Flag Count", flagPresence(synCount));
+            m.put("RST Flag Count", flagPresence(rstCount));
+            m.put("PSH Flag Count", flagPresence(pshCount));
+            m.put("ACK Flag Count", flagPresence(ackCount));
+            m.put("URG Flag Count", flagPresence(urgCount));
+            m.put("CWE Flag Count", flagPresence(cweCount));
+            m.put("ECE Flag Count", flagPresence(eceCount));
 
             m.put("Down/Up Ratio", fwdPackets > 0 ? Math.floor((double) bwdPackets / fwdPackets) : 0.0);
-            m.put("Average Packet Size", totBytes / totPkts);
+            m.put("Average Packet Size", allLen.sum / totPkts);
             m.put("Avg Fwd Segment Size", fwdLen.meanOrZero());
             m.put("Avg Bwd Segment Size", bwdLen.meanOrZero());
 
@@ -342,8 +418,9 @@ public class FlowAssembler {
             m.put("Subflow Bwd Packets", (double) bwdPackets);
             m.put("Subflow Bwd Bytes", bwdLen.sum);
 
-            m.put("Init_Win_bytes_forward", (double) Math.max(initWinFwd, 0));
-            m.put("Init_Win_bytes_backward", (double) Math.max(initWinBwd, 0));
+            // CICIDS2017 호환: TCP Window 가 없는 UDP/단방향은 -1 유지
+            m.put("Init_Win_bytes_forward", (double) initWinFwd);
+            m.put("Init_Win_bytes_backward", (double) initWinBwd);
             m.put("act_data_pkt_fwd", (double) actDataPktFwd);
             m.put("min_seg_size_forward", (double) (minSegSizeFwd == Integer.MAX_VALUE ? 20 : minSegSizeFwd));
 

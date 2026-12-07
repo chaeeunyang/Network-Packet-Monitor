@@ -13,13 +13,19 @@ import java.util.Set;
  * 로컬 네트워크 패킷 스니핑 및 사전 정찰 의심 행위 탐지기.
  *
  * <ul>
- *   <li>ARP_SPOOFING_SUSPECT: 동일 IP에 대한 MAC 주소 변조 또는 비정상 다량 ARP 응답 (MITM 패킷 스니핑 징후)</li>
- *   <li>PORT_SCAN_SUSPECT   : 단일 출발지 IP가 짧은 시간 내 다수 목적지 포트를 탐색</li>
- *   <li>SYN_FLOOD_SUSPECT   : 단일 출발지 IP가 대량의 SYN 패킷을 응답 없이 전송</li>
- *   <li>HOST_SWEEP_SUSPECT  : 단일 출발지 IP가 로컬 서브넷 다수 호스트를 연속 탐색 (ARP/ICMP/mDNS/NBNS)</li>
+ *   <li>ARP_SPOOFING_SUSPECT: 동일 IP에 대한 유효 유니캐스트 MAC 주소 변조 (MITM 패킷 스니핑 징후)</li>
+ *   <li>PORT_SCAN_SUSPECT   : 단일 출발지 IP가 짧은 시간 내 다수 목적지 포트에 연결 시도(SYN 등) 탐색</li>
+ *   <li>SYN_FLOOD_SUSPECT   : 단일 출발지 IP가 대량의 SYN 패킷을 응답(ACK) 없이 전송</li>
+ *   <li>HOST_SWEEP_SUSPECT  : 단일 출발지 IP가 로컬 서브넷 다수 유니캐스트 호스트를 연속 탐색</li>
  * </ul>
  */
 public class SniffingRuleDetector {
+
+    private static final Set<Integer> WELL_KNOWN_SERVICE_PORTS = Set.of(
+            20, 21, 22, 23, 25, 53, 67, 68, 80, 88, 110, 123, 135, 137, 138, 139,
+            143, 161, 389, 443, 445, 587, 636, 993, 995, 1900, 3306, 3389,
+            5228, 5353, 5355, 5432, 8000, 8080, 8443
+    );
 
     private final int portScanThreshold;
     private final int synFloodThreshold;
@@ -39,17 +45,17 @@ public class SniffingRuleDetector {
     }
 
     public SniffingRuleDetector(int portScanThreshold, int synFloodThreshold) {
-        this.portScanThreshold = Math.max(5, portScanThreshold);
-        this.synFloodThreshold = Math.max(20, synFloodThreshold);
+        this.portScanThreshold = Math.max(10, portScanThreshold);
+        this.synFloodThreshold = Math.max(30, synFloodThreshold);
     }
 
     public synchronized void observe(ParsedPacket pkt) {
         // 1. ARP 스푸핑 / MITM 스니핑 징후 감시
         if ("ARP".equals(pkt.protocolType()) && pkt.arpReply()
                 && pkt.arpSenderIp() != null && pkt.arpSenderMac() != null) {
-            String ip = pkt.arpSenderIp();
-            String mac = pkt.arpSenderMac().toLowerCase();
-            if (!"0.0.0.0".equals(ip)) {
+            String ip = pkt.arpSenderIp().strip();
+            String mac = pkt.arpSenderMac().strip().toLowerCase();
+            if (isValidArpHostIp(ip) && isValidUnicastMac(mac)) {
                 String prevMac = knownArpTable.put(ip, mac);
                 if (prevMac != null && !prevMac.equals(mac)) {
                     immediateAlerts.add(new PendingAlert(
@@ -60,33 +66,48 @@ public class SniffingRuleDetector {
                             ip,
                             pkt.arpTargetIp()));
                 }
+                arpReplyByMac.merge(mac + "|" + ip, 1L, Long::sum);
             }
-            arpReplyByMac.merge(mac + "|" + ip, 1L, Long::sum);
         }
 
         if (pkt.srcIp() == null || pkt.dstIp() == null) {
             return;
         }
+        String srcIp = pkt.srcIp();
+        String dstIp = pkt.dstIp();
 
-        // 2. 포트 스캔 및 SYN Flood 추적
-        if ("TCP".equals(pkt.protocolType()) || "UDP".equals(pkt.protocolType())) {
-            if (pkt.dstPort() > 0) {
-                String pair = pkt.srcIp() + "->" + pkt.dstIp();
+        // 2. 포트 스캔 추적: 서버의 응답 패킷(ACK/SYN-ACK 또는 서비스 포트 -> 클라이언트 임시 포트)은 제외하고
+        //    실제 연결 탐색 패킷(TCP SYN-only / 스텔스 무응답 프로브 / 유니캐스트 UDP 프로브)만 집계
+        if ("TCP".equals(pkt.protocolType()) && pkt.dstPort() > 0) {
+            boolean synProbe = pkt.syn() && !pkt.ack();
+            boolean stealthProbe = !pkt.syn() && !pkt.ack() && pkt.payloadLength() == 0;
+            if (synProbe || stealthProbe) {
+                String pair = srcIp + "->" + dstIp;
                 portsBySrcAndDst.computeIfAbsent(pair, k -> new HashSet<>()).add(pkt.dstPort());
             }
-        }
-        if ("TCP".equals(pkt.protocolType())) {
-            if (pkt.syn() && !pkt.ack()) {
-                synOnlyBySrc.merge(pkt.srcIp() + "->" + pkt.dstIp(), 1L, Long::sum);
+            if (synProbe) {
+                synOnlyBySrc.merge(srcIp + "->" + dstIp, 1L, Long::sum);
             } else if (pkt.ack()) {
-                ackBySrc.merge(pkt.srcIp() + "->" + pkt.dstIp(), 1L, Long::sum);
+                ackBySrc.merge(srcIp + "->" + dstIp, 1L, Long::sum);
+                // 반대 방향(서버 응답 ACK)도 함께 인정해 정상 병렬 연결이 SYN Flood 로 오탐되지 않도록 보정
+                ackBySrc.merge(dstIp + "->" + srcIp, 1L, Long::sum);
+            }
+        } else if ("UDP".equals(pkt.protocolType()) && pkt.dstPort() > 0) {
+            if (!isMulticastOrBroadcast(dstIp) && !isLikelyServerResponse(pkt.srcPort(), pkt.dstPort())) {
+                // 일상적인 DNS/NTP/QUIC 응답이나 로컬 멀티캐스트(mDNS/SSDP/NBNS)는 제외
+                if (pkt.dstPort() != 5353 && pkt.dstPort() != 5355 && pkt.dstPort() != 1900 && pkt.dstPort() != 137) {
+                    String pair = srcIp + "->" + dstIp;
+                    portsBySrcAndDst.computeIfAbsent(pair, k -> new HashSet<>()).add(pkt.dstPort());
+                }
             }
         }
 
-        // 3. 로컬 네트워크 호스트 탐색(ICMP / LLMNR 5355 / mDNS 5353 / NetBIOS 137) 추적
-        if ("ICMP".equals(pkt.protocolType())
-                || pkt.dstPort() == 5355 || pkt.dstPort() == 5353 || pkt.dstPort() == 137) {
-            discoveryTargetsBySrc.computeIfAbsent(pkt.srcIp(), k -> new HashSet<>()).add(pkt.dstIp());
+        // 3. 로컬 네트워크 호스트 스윕 추적: 브로드캐스트/멀티캐스트/루프백 자체 통신 제외, 실제 다수 유니캐스트 호스트 탐색만 집계
+        if (!isLoopback(srcIp) && !isLoopback(dstIp) && !isMulticastOrBroadcast(dstIp)) {
+            if ("ICMP".equals(pkt.protocolType())
+                    || pkt.dstPort() == 137 || pkt.dstPort() == 445) {
+                discoveryTargetsBySrc.computeIfAbsent(srcIp, k -> new HashSet<>()).add(dstIp);
+            }
         }
     }
 
@@ -104,7 +125,7 @@ public class SniffingRuleDetector {
 
         // 과도한 Gratuitous ARP 응답 (스푸핑 유지 패킷 징후)
         for (var e : arpReplyByMac.entrySet()) {
-            if (e.getValue() >= 20) {
+            if (e.getValue() >= 30) {
                 String[] parts = e.getKey().split("\\|", 2);
                 String mac = parts[0];
                 String ip = parts.length > 1 ? parts[1] : null;
@@ -128,7 +149,7 @@ public class SniffingRuleDetector {
                         null, timestamp,
                         "PORT_SCAN_SUSPECT",
                         distinctPorts >= portScanThreshold * 3 ? "CRITICAL" : "HIGH",
-                        String.format("단시간 다수 포트 접근 감지: %s → %s (%d개 포트 탐색)",
+                        String.format("단시간 다수 포트 탐색 감지: %s → %s (%d개 포트 접근 시도)",
                                 ips[0], ips[1], distinctPorts),
                         "SNIFFING_RULE",
                         ips[0], ips[1], null, 0.90));
@@ -139,7 +160,7 @@ public class SniffingRuleDetector {
         for (var e : synOnlyBySrc.entrySet()) {
             long syns = e.getValue();
             long acks = ackBySrc.getOrDefault(e.getKey(), 0L);
-            if (syns >= synFloodThreshold && syns > acks * 3) {
+            if (syns >= synFloodThreshold && syns > (acks + 5L) * 4L) {
                 String[] ips = e.getKey().split("->", 2);
                 out.add(new AnomalyEvent(
                         null, timestamp,
@@ -155,12 +176,12 @@ public class SniffingRuleDetector {
         // 호스트 스윕 의심
         for (var e : discoveryTargetsBySrc.entrySet()) {
             int targets = e.getValue().size();
-            if (targets >= 15) {
+            if (targets >= 20) {
                 out.add(new AnomalyEvent(
                         null, timestamp,
                         "HOST_SWEEP_SUSPECT",
                         "MEDIUM",
-                        String.format("로컬 대역 호스트 일괄 탐색 의심: 출발지 %s 가 %d개 호스트에 탐색 패킷 전송",
+                        String.format("로컬 대역 호스트 일괄 탐색 의심: 출발지 %s 가 %d개 유니캐스트 호스트 탐색",
                                 e.getKey(), targets),
                         "SNIFFING_RULE",
                         e.getKey(), null, null, 0.80));
@@ -183,5 +204,44 @@ public class SniffingRuleDetector {
         synOnlyBySrc.clear();
         ackBySrc.clear();
         discoveryTargetsBySrc.clear();
+    }
+
+    private static boolean isLikelyServerResponse(int srcPort, int dstPort) {
+        boolean srcService = (srcPort > 0 && srcPort < 1024) || WELL_KNOWN_SERVICE_PORTS.contains(srcPort);
+        boolean dstEphemeral = dstPort >= 10240;
+        return srcService && dstEphemeral;
+    }
+
+    private static boolean isValidArpHostIp(String ip) {
+        return ip != null && !ip.isEmpty()
+                && !"0.0.0.0".equals(ip)
+                && !ip.startsWith("169.254.")
+                && !ip.equals("255.255.255.255");
+    }
+
+    private static boolean isValidUnicastMac(String mac) {
+        return mac != null && !mac.isEmpty()
+                && !"00:00:00:00:00:00".equals(mac)
+                && !"ff:ff:ff:ff:ff:ff".equals(mac);
+    }
+
+    private static boolean isLoopback(String ip) {
+        return ip != null && (ip.startsWith("127.") || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip));
+    }
+
+    private static boolean isMulticastOrBroadcast(String ip) {
+        if (ip == null || ip.isEmpty()) return false;
+        if ("255.255.255.255".equals(ip) || ip.endsWith(".255")) return true;
+        String lower = ip.toLowerCase();
+        if (lower.startsWith("ff") && lower.contains(":")) return true;
+        int dot = ip.indexOf('.');
+        if (dot > 0) {
+            try {
+                int firstOctet = Integer.parseInt(ip.substring(0, dot));
+                return firstOctet >= 224 && firstOctet <= 239;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return false;
     }
 }
