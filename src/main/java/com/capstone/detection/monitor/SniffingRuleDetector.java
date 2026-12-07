@@ -39,6 +39,7 @@ public class SniffingRuleDetector {
     private final Map<String, Long> synOnlyBySrc = new HashMap<>();
     private final Map<String, Long> ackBySrc = new HashMap<>();
     private final Map<String, Set<String>> discoveryTargetsBySrc = new HashMap<>();
+    private final Map<String, Long> craftedPacketsByKey = new HashMap<>();
     private final List<PendingAlert> immediateAlerts = new ArrayList<>();
 
     private record PendingAlert(String type, String severity, String description, String srcIp, String dstIp) {
@@ -75,6 +76,14 @@ public class SniffingRuleDetector {
         }
         String srcIp = pkt.srcIp();
         String dstIp = pkt.dstIp();
+
+        // 1-2. 패킷 빌더(Colasoft/hping3/Scapy) 조작·비정상 헤더 패킷 감시
+        if ("TCP".equals(pkt.protocolType()) || "UDP".equals(pkt.protocolType())) {
+            String craftReason = detectCraftedHeaderReason(pkt, srcIp, dstIp);
+            if (craftReason != null) {
+                craftedPacketsByKey.merge(srcIp + "->" + dstIp + "|" + craftReason, 1L, Long::sum);
+            }
+        }
 
         // 2. 포트 스캔 추적: 서버의 응답 패킷(ACK/SYN-ACK 또는 서비스 포트 -> 클라이언트 임시 포트)은 제외하고
         //    실제 연결 탐색 패킷(TCP SYN-only / 스텔스 무응답 프로브 / 유니캐스트 UDP 프로브)만 집계
@@ -140,6 +149,21 @@ public class SniffingRuleDetector {
             }
         }
 
+        // 비정상 조작 패킷 (LAND / Port 0 / NULL 스캔 / Xmas 스캔 / SYN+FIN)
+        for (var e : craftedPacketsByKey.entrySet()) {
+            String[] parts = e.getKey().split("\\|", 2);
+            String[] ips = parts[0].split("->", 2);
+            String reason = parts.length > 1 ? parts[1] : "비정상 헤더";
+            out.add(new AnomalyEvent(
+                    null, timestamp,
+                    "CRAFTED_PACKET_SUSPECT",
+                    e.getValue() >= 10 ? "CRITICAL" : "HIGH",
+                    String.format("비정상 조작 패킷 감지(%s): %s → %s (%d개 패킷)",
+                            reason, ips[0], ips.length > 1 ? ips[1] : "?", e.getValue()),
+                    "SNIFFING_RULE",
+                    ips[0], ips.length > 1 ? ips[1] : null, null, 0.93));
+        }
+
         // 포트 스캔 의심
         for (var e : portsBySrcAndDst.entrySet()) {
             int distinctPorts = e.getValue().size();
@@ -156,20 +180,22 @@ public class SniffingRuleDetector {
             }
         }
 
-        // SYN Flood 의심
+        // SYN Flood / 무응답 연속 SYN 주입 의심
         for (var e : synOnlyBySrc.entrySet()) {
             long syns = e.getValue();
             long acks = ackBySrc.getOrDefault(e.getKey(), 0L);
-            if (syns >= synFloodThreshold && syns > (acks + 5L) * 4L) {
+            boolean unansweredBurst = syns >= 15 && acks == 0;
+            boolean synFlood = syns >= synFloodThreshold && syns > (acks + 5L) * 4L;
+            if (unansweredBurst || synFlood) {
                 String[] ips = e.getKey().split("->", 2);
                 out.add(new AnomalyEvent(
                         null, timestamp,
                         "SYN_FLOOD_SUSPECT",
-                        "HIGH",
-                        String.format("SYN Flood 의심 트래픽: %s → %s (SYN=%d, ACK=%d)",
+                        syns >= synFloodThreshold ? "CRITICAL" : "HIGH",
+                        String.format("SYN Flood / 무응답 SYN 연속 주입 감지: %s → %s (SYN=%d, ACK=%d)",
                                 ips[0], ips[1], syns, acks),
                         "SNIFFING_RULE",
-                        ips[0], ips[1], null, 0.87));
+                        ips[0], ips[1], null, 0.91));
             }
         }
 
@@ -193,6 +219,7 @@ public class SniffingRuleDetector {
         synOnlyBySrc.clear();
         ackBySrc.clear();
         discoveryTargetsBySrc.clear();
+        craftedPacketsByKey.clear();
         return out;
     }
 
@@ -204,6 +231,29 @@ public class SniffingRuleDetector {
         synOnlyBySrc.clear();
         ackBySrc.clear();
         discoveryTargetsBySrc.clear();
+        craftedPacketsByKey.clear();
+    }
+
+    private static String detectCraftedHeaderReason(ParsedPacket pkt, String srcIp, String dstIp) {
+        if (srcIp.equals(dstIp) && !isLoopback(srcIp)) {
+            return "LAND 공격(출발지=목적지 IP)";
+        }
+        if (pkt.srcPort() == 0 || pkt.dstPort() == 0) {
+            return "비정상 포트 0 패킷";
+        }
+        if ("TCP".equals(pkt.protocolType())) {
+            boolean noFlags = !pkt.fin() && !pkt.syn() && !pkt.rst() && !pkt.psh() && !pkt.ack() && !pkt.urg();
+            if (noFlags) {
+                return "TCP NULL 스캔(플래그 없음)";
+            }
+            if (pkt.syn() && (pkt.fin() || pkt.rst())) {
+                return "비정상 TCP 플래그(SYN+FIN/RST)";
+            }
+            if (pkt.fin() && pkt.psh() && pkt.urg() && !pkt.ack()) {
+                return "TCP Xmas 스캔(FIN+PSH+URG)";
+            }
+        }
+        return null;
     }
 
     private static boolean isLikelyServerResponse(int srcPort, int dstPort) {

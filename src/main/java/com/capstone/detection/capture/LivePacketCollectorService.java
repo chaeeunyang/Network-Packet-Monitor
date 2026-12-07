@@ -71,6 +71,7 @@ public class LivePacketCollectorService {
     private volatile boolean currentPromiscuous = true;
     private volatile String captureError;
     private volatile Instant startedAt;
+    private volatile long lastWindowFlushNanos = System.nanoTime();
     private volatile Boolean cachedNpcapAvailable;
     private volatile List<NetworkInterfaceInfo> cachedInterfaces;
     private volatile long lastInterfaceRefreshMillis = 0L;
@@ -230,6 +231,7 @@ public class LivePacketCollectorService {
         this.currentPromiscuous = promiscuous;
         this.captureError = null;
         this.startedAt = Instant.now();
+        this.lastWindowFlushNanos = System.nanoTime();
         resetWindowCounters();
         running.set(true);
 
@@ -271,7 +273,8 @@ public class LivePacketCollectorService {
         synchronized (windowLock) {
             pendingFlows.addAll(remaining);
         }
-        flushWindowAndAnalyze(1.0);
+        double elapsedSec = Math.max(1.0, (System.nanoTime() - lastWindowFlushNanos) / 1e9);
+        flushWindowAndAnalyze(elapsedSec);
         log.info("실시간 패킷 수집 중지 완료 (interface={})", currentInterface);
     }
 
@@ -543,6 +546,7 @@ public class LivePacketCollectorService {
     }
 
     private void flushWindowAndAnalyze(double elapsedSeconds) {
+        this.lastWindowFlushNanos = System.nanoTime();
         double safeElapsed = Math.max(elapsedSeconds, 0.001);
         String nowIso = Instant.now().toString();
 

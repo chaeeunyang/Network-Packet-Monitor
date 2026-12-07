@@ -29,5 +29,3 @@ cd ui1
    - `SniffingRuleDetector`: 웹 서버의 정상 응답 패킷(포트 443/8080 → 다수 클라이언트 임시 포트 ACK) 및 mDNS/SSDP 멀티캐스트가 `PORT_SCAN_SUSPECT` / `HOST_SWEEP_SUSPECT`로 오탐되던 문제 수정
    - `WindowAnomalyDetector`: 유휴 상태 후 일반 웹 서핑 수준의 트래픽 변동에서 `PPS_SPIKE` / `BPS_SPIKE` 및 `ISOLATION_FOREST`(`ML_ANOMALY`)가 상시 오탐되던 임계 기준 보정
    - `DetectionService`: 다중 클래스 불확실성 분산(최다 득표가 `BENIGN`인데 공격 클래스 합산 확률만 0.5를 넘는 현상) 방지 및 로컬 루프백·OS 멀티캐스트·단일 일반 웹/DNS 세션 도메인 보정
-  
-   - 지속적으로 수정 중

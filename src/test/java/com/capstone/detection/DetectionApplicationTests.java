@@ -366,6 +366,27 @@ class DetectionApplicationTests {
                 10,
                 false);
         assertThat(liveWifi.summary().attackCount()).isZero();
+
+        // 3. Colasoft Packet Builder 조작 패킷(포트 0 / LAND) 및 저속·연속 무응답 SYN 주입(203.0.113.50 -> 80)은 ATTACK 으로 즉시 탐지되어야 함
+        FlowAssembler colasoftAssembler = new FlowAssembler(15, 60);
+        // (a) 기본 포트 0 + NULL 플래그 패킷 1개
+        colasoftAssembler.accept(new ParsedPacket(1_000_000L, "TCP", 6, 54, 0, 20,
+                "59.27.54.248", 0, "59.27.54.248", 0,
+                false, false, false, false, false, false, false, false, 65532,
+                false, null, null, null));
+        // (b) 1초 간격 무응답 SYN 10개 (203.0.113.50:45000 -> 59.27.54.248:80)
+        for (int k = 0; k < 10; k++) {
+            colasoftAssembler.accept(new ParsedPacket(2_000_000L + k * 1_000_000L, "TCP", 6, 54, 0, 20,
+                    "203.0.113.50", 45000, "59.27.54.248", 80,
+                    false, true, false, false, false, false, false, false, 65532,
+                    false, null, null, null));
+        }
+        List<Map<String, Object>> craftedFlows = colasoftAssembler.flushAll();
+        BatchDetectionResponse craftedRes = realSvc.detectJsonFlows(
+                new JsonFlowsRequest("live-\\Device\\NPF_{6082A6C7}", 0.5, craftedFlows),
+                10,
+                false);
+        assertThat(craftedRes.summary().attackCount()).isEqualTo(2L);
     }
 
     private static byte[] buildMinimalTcpPcap() throws Exception {

@@ -124,8 +124,12 @@ public class DetectionService {
             int bwdPktsIdx = indexOf(mapped, "Total Backward Packets");
             int fwdLenIdx = indexOf(mapped, "Total Length of Fwd Packets");
             int bwdLenIdx = indexOf(mapped, "Total Length of Bwd Packets");
+            int finIdx = indexOf(mapped, "FIN Flag Count");
             int synIdx = indexOf(mapped, "SYN Flag Count");
             int rstIdx = indexOf(mapped, "RST Flag Count");
+            int pshIdx = indexOf(mapped, "PSH Flag Count");
+            int ackIdx = indexOf(mapped, "ACK Flag Count");
+            int urgIdx = indexOf(mapped, "URG Flag Count");
 
             String[] fields;
             while ((fields = reader.next()) != null) {
@@ -141,7 +145,8 @@ public class DetectionService {
                 }
                 featureRows.add(x);
 
-                double totPkts = zeroIfNan(rawDblAt(fields, fwdPktsIdx)) + zeroIfNan(rawDblAt(fields, bwdPktsIdx));
+                double fwdPkts = zeroIfNan(rawDblAt(fields, fwdPktsIdx));
+                double bwdPkts = zeroIfNan(rawDblAt(fields, bwdPktsIdx));
                 double totBytes = zeroIfNan(rawDblAt(fields, fwdLenIdx)) + zeroIfNan(rawDblAt(fields, bwdLenIdx));
                 metas.add(new RawMeta(
                         strAt(fields, flowIdIdx),
@@ -155,10 +160,16 @@ public class DetectionService {
                         dblAt(fields, durIdx),
                         dblAt(fields, bytsIdx),
                         dblAt(fields, pktsIdx),
-                        totPkts,
+                        fwdPkts,
+                        bwdPkts,
                         totBytes,
+                        zeroIfNan(rawDblAt(fields, finIdx)),
                         zeroIfNan(rawDblAt(fields, synIdx)),
-                        zeroIfNan(rawDblAt(fields, rstIdx))));
+                        zeroIfNan(rawDblAt(fields, rstIdx)),
+                        zeroIfNan(rawDblAt(fields, pshIdx)),
+                        zeroIfNan(rawDblAt(fields, ackIdx)),
+                        rawDblAt(fields, ackIdx),
+                        zeroIfNan(rawDblAt(fields, urgIdx))));
             }
         }
 
@@ -211,8 +222,8 @@ public class DetectionService {
             }
             featureRows.add(x);
 
-            double totPkts = zeroIfNan(objToDouble(canonicalMap.get("Total Fwd Packets")))
-                    + zeroIfNan(objToDouble(canonicalMap.get("Total Backward Packets")));
+            double fwdPkts = zeroIfNan(objToDouble(canonicalMap.get("Total Fwd Packets")));
+            double bwdPkts = zeroIfNan(objToDouble(canonicalMap.get("Total Backward Packets")));
             double totBytes = zeroIfNan(objToDouble(canonicalMap.get("Total Length of Fwd Packets")))
                     + zeroIfNan(objToDouble(canonicalMap.get("Total Length of Bwd Packets")));
 
@@ -228,10 +239,16 @@ public class DetectionService {
                     objToNullableDouble(canonicalMap.get("Flow Duration")),
                     objToNullableDouble(canonicalMap.get("Flow Bytes/s")),
                     objToNullableDouble(canonicalMap.get("Flow Packets/s")),
-                    totPkts,
+                    fwdPkts,
+                    bwdPkts,
                     totBytes,
+                    zeroIfNan(objToDouble(canonicalMap.get("FIN Flag Count"))),
                     zeroIfNan(objToDouble(canonicalMap.get("SYN Flag Count"))),
-                    zeroIfNan(objToDouble(canonicalMap.get("RST Flag Count")))));
+                    zeroIfNan(objToDouble(canonicalMap.get("RST Flag Count"))),
+                    zeroIfNan(objToDouble(canonicalMap.get("PSH Flag Count"))),
+                    zeroIfNan(objToDouble(canonicalMap.get("ACK Flag Count"))),
+                    objToDouble(canonicalMap.get("ACK Flag Count")),
+                    zeroIfNan(objToDouble(canonicalMap.get("URG Flag Count")))));
         }
 
         String srcName = request.sourceName() != null && !request.sourceName().isBlank()
@@ -275,16 +292,22 @@ public class DetectionService {
         boolean isPcapFile = lowerSrc.endsWith(".pcap") || lowerSrc.endsWith(".pcapng") || lowerSrc.endsWith(".cap");
         boolean applyDomainGuardrails = isLiveCapture || isPcapFile;
 
-        // 배치/윈도우 내 호스트별 목적지 포트 다양성 및 동일 IP 쌍 Flow 빈도 계산 (실시간 오탐 보정용)
+        // 배치/윈도우 내 호스트별 목적지 포트 다양성, 동일 IP 쌍 Flow 빈도, 무응답 SYN Flow 수 계산
         Map<String, Set<Integer>> distinctPortsBySrc = new HashMap<>();
         Map<String, Integer> pairFlowCounts = new HashMap<>();
+        Map<String, Integer> unansweredSynFlowsByPair = new HashMap<>();
         if (applyDomainGuardrails) {
             for (RawMeta m : metas) {
                 if (m.srcIp != null && m.dstPort != null && m.dstPort > 0) {
                     distinctPortsBySrc.computeIfAbsent(m.srcIp, k -> new HashSet<>()).add(m.dstPort);
                 }
                 if (m.srcIp != null && m.dstIp != null) {
-                    pairFlowCounts.merge(m.srcIp + "->" + m.dstIp, 1, Integer::sum);
+                    String pairKey = m.srcIp + "->" + m.dstIp;
+                    pairFlowCounts.merge(pairKey, 1, Integer::sum);
+                    if (m.protocol != null && m.protocol == 6
+                            && m.bwdPkts == 0.0 && m.ackFlag == 0.0 && m.synFlag >= 1.0) {
+                        unansweredSynFlowsByPair.merge(pairKey, 1, Integer::sum);
+                    }
                 }
             }
         }
@@ -304,14 +327,20 @@ public class DetectionService {
                     && (threshold < 0.45 || benignIdx < 0 || bestAtkProb >= benignProb);
 
             String candidateAttackLabel = bestAtkIdx >= 0 ? classes.get(bestAtkIdx) : "BENIGN";
+            L4AttackOverride l4Override = null;
 
-            if (isAttack && applyDomainGuardrails && m.actualLabel == null) {
+            if (applyDomainGuardrails && m.actualLabel == null) {
                 int distinctPorts = m.srcIp != null
                         ? distinctPortsBySrc.getOrDefault(m.srcIp, Set.of()).size() : 0;
-                int pairFlows = (m.srcIp != null && m.dstIp != null)
-                        ? pairFlowCounts.getOrDefault(m.srcIp + "->" + m.dstIp, 1) : 1;
+                String pairKey = (m.srcIp != null && m.dstIp != null) ? (m.srcIp + "->" + m.dstIp) : "";
+                int pairFlows = !pairKey.isEmpty() ? pairFlowCounts.getOrDefault(pairKey, 1) : 1;
+                int unansweredSyns = !pairKey.isEmpty() ? unansweredSynFlowsByPair.getOrDefault(pairKey, 0) : 0;
 
-                if (shouldSuppressLiveFalsePositive(
+                // CICIDS2017 데이터셋(L7 위주)에 없는 L4 패킷 빌더(Colasoft/hping3/Scapy) 조작·SYN Flood·스캔 탐지
+                l4Override = detectRawL4AttackFlow(m, distinctPorts, unansweredSyns, classes);
+                if (l4Override != null) {
+                    isAttack = true;
+                } else if (isAttack && shouldSuppressLiveFalsePositive(
                         m, candidateAttackLabel, bestAtkProb, benignProb,
                         distinctPorts, pairFlows, isLiveCapture && !isSimCapture)) {
                     isAttack = false;
@@ -320,7 +349,10 @@ public class DetectionService {
 
             int chosenIdx;
             double effectiveAttackProb;
-            if (!isAttack && benignIdx >= 0) {
+            if (l4Override != null) {
+                chosenIdx = l4Override.classIndex;
+                effectiveAttackProb = Math.max(rawAttackProb, l4Override.attackProb);
+            } else if (!isAttack && benignIdx >= 0) {
                 chosenIdx = benignIdx;
                 // 가드레일에 의해 정상으로 보정된 경우 대시보드 표시 확률도 일관되게 보정
                 effectiveAttackProb = rawAttackProb >= threshold ? Math.min(rawAttackProb, threshold * 0.65) : rawAttackProb;
@@ -330,15 +362,30 @@ public class DetectionService {
             }
 
             String predictedLabel = classes.get(chosenIdx);
-            double confidence = !isAttack && benignIdx >= 0
-                    ? Math.max(clamp01(proba[chosenIdx]), clamp01(1.0 - effectiveAttackProb))
-                    : clamp01(proba[chosenIdx]);
+            double confidence = l4Override != null
+                    ? effectiveAttackProb
+                    : (!isAttack && benignIdx >= 0
+                            ? Math.max(clamp01(proba[chosenIdx]), clamp01(1.0 - effectiveAttackProb))
+                            : clamp01(proba[chosenIdx]));
             String verdict = isAttack ? "ATTACK" : "BENIGN";
             String severity = computeSeverity(isAttack, predictedLabel, effectiveAttackProb);
 
             Map<String, Double> probMap = new LinkedHashMap<>();
-            for (int c = 0; c < classes.size(); c++) {
-                probMap.put(classes.get(c), round4(proba[c]));
+            if (l4Override != null) {
+                double rem = clamp01(1.0 - effectiveAttackProb);
+                for (int c = 0; c < classes.size(); c++) {
+                    if (c == chosenIdx) {
+                        probMap.put(classes.get(c), round4(effectiveAttackProb));
+                    } else if (c == benignIdx) {
+                        probMap.put(classes.get(c), round4(rem));
+                    } else {
+                        probMap.put(classes.get(c), 0.0);
+                    }
+                }
+            } else {
+                for (int c = 0; c < classes.size(); c++) {
+                    probMap.put(classes.get(c), round4(proba[c]));
+                }
             }
 
             predArray[i] = new FlowPrediction(
@@ -397,6 +444,82 @@ public class DetectionService {
         return response;
     }
 
+    private record L4AttackOverride(int classIndex, double attackProb) {
+    }
+
+    /**
+     * 패킷 빌더(Colasoft / hping3 / Scapy / Nmap)로 주입되는 L4 조작 패킷 및 무응답 SYN 공격 Flow 판별.
+     * 정상 OS TCP/IP 스택에서는 절대 발생하지 않는 헤더/핸드셰이크 위배 조건만 사용한다.
+     */
+    private static L4AttackOverride detectRawL4AttackFlow(
+            RawMeta m,
+            int distinctPortsFromSrc,
+            int unansweredSynFlowsBetweenPair,
+            List<String> classes) {
+
+        int proto = m.protocol != null ? m.protocol : 0;
+        if (proto != 6 && proto != 17) {
+            return null;
+        }
+        int sp = m.srcPort != null ? m.srcPort : -1;
+        int dp = m.dstPort != null ? m.dstPort : -1;
+
+        int dosIdx = classIdxOrFallback(classes, "DoS");
+        int scanIdx = classIdxOrFallback(classes, "PortScan");
+
+        // 1. LAND 공격 패턴: 루프백이 아닌데 출발지 IP와 목적지 IP가 동일
+        if (m.srcIp != null && m.srcIp.equals(m.dstIp) && !isLoopback(m.srcIp)) {
+            return new L4AttackOverride(dosIdx, 0.94);
+        }
+
+        // 2. 비정상 포트 0 사용 (RFC 예약 포트 0으로 전송된 임의 조작 TCP/UDP 패킷)
+        if (sp == 0 || dp == 0) {
+            return new L4AttackOverride(scanIdx, 0.92);
+        }
+
+            if (proto == 6) {
+                boolean hasExplicitFlags = !Double.isNaN(m.rawAckFlag);
+                boolean noFlagsAtAll = hasExplicitFlags
+                        && m.finFlag == 0.0 && m.synFlag == 0.0 && m.rstFlag == 0.0
+                        && m.pshFlag == 0.0 && m.ackFlag == 0.0 && m.urgFlag == 0.0
+                        && m.bwdPkts == 0.0 && m.totBytes == 0.0;
+                boolean illegalSynCombo = m.synFlag >= 1.0 && (m.finFlag >= 1.0 || m.rstFlag >= 1.0) && m.bwdPkts == 0.0;
+                boolean xmasScan = m.finFlag >= 1.0 && m.pshFlag >= 1.0 && m.urgFlag >= 1.0 && m.ackFlag == 0.0 && m.bwdPkts == 0.0;
+
+            // 3. 비정상 TCP 플래그 조합 (NULL 스캔 / Xmas 스캔 / SYN+FIN 조작 패킷)
+            if (noFlagsAtAll || xmasScan) {
+                return new L4AttackOverride(scanIdx, 0.93);
+            }
+            if (illegalSynCombo) {
+                return new L4AttackOverride(dosIdx, 0.93);
+            }
+
+            // 4. 무응답 연속 SYN 주입 / SYN Flood (정상 OS 백오프 재전송 한계인 5회를 넘어 ACK·응답 없이 SYN 만 반복 전송)
+            if (m.bwdPkts == 0.0 && m.ackFlag == 0.0 && m.synFlag >= 1.0) {
+                if (m.fwdPkts >= 6.0 || unansweredSynFlowsBetweenPair >= 10) {
+                    double prob = m.fwdPkts >= 30.0 || unansweredSynFlowsBetweenPair >= 25 ? 0.96 : 0.89;
+                    return new L4AttackOverride(dosIdx, prob);
+                }
+            }
+
+            // 5. 다중 포트 스캔 프로브 Flow (단일 출발지가 10개 이상 포트를 순회하며 무응답/RST 프로브 전송)
+            if (distinctPortsFromSrc >= 10 && m.totBytes <= 32.0 && (m.bwdPkts == 0.0 || m.rstFlag >= 1.0)) {
+                return new L4AttackOverride(scanIdx, 0.91);
+            }
+        }
+
+        return null;
+    }
+
+    private static int classIdxOrFallback(List<String> classes, String target) {
+        int idx = classes.indexOf(target);
+        if (idx >= 0) return idx;
+        for (int i = 0; i < classes.size(); i++) {
+            if (!"BENIGN".equals(classes.get(i))) return i;
+        }
+        return 0;
+    }
+
     /**
      * 실환경(Windows / 로컬 루프백 / Wi-Fi) 실시간 캡처 및 PCAP 분석에서
      * CICIDS2017 실험실 환경과의 도메인 차이(MTU 64KB 루프백, OS 백그라운드 멀티캐스트, 단일 HTTPS 연결 등)로 발생하는 오탐을 억제한다.
@@ -410,7 +533,7 @@ public class DetectionService {
             int pairFlows,
             boolean isRealNicLive) {
 
-        double pkts = m.totPkts;
+        double pkts = m.totPkts();
         double bytes = m.totBytes;
         double pps = m.flowPacketsPerSec != null ? m.flowPacketsPerSec : 0.0;
 
@@ -703,9 +826,19 @@ public class DetectionService {
             Double flowDuration,
             Double flowBytesPerSec,
             Double flowPacketsPerSec,
-            double totPkts,
+            double fwdPkts,
+            double bwdPkts,
             double totBytes,
+            double finFlag,
             double synFlag,
-            double rstFlag) {
+            double rstFlag,
+            double pshFlag,
+            double ackFlag,
+            double rawAckFlag,
+            double urgFlag) {
+
+        double totPkts() {
+            return fwdPkts + bwdPkts;
+        }
     }
 }

@@ -310,6 +310,9 @@ public class FlowAssembler {
             if (protocol != 6) {
                 return false;
             }
+            if (srcPort == 0 || dstPort == 0 || (srcIp != null && srcIp.equals(dstIp) && !srcIp.startsWith("127.") && !"::1".equals(srcIp))) {
+                return false;
+            }
             double payloadSum = fwdLen.sum + bwdLen.sum;
             if (!sawInitialSyn && synCount == 0 && payloadSum == 0.0 && totalPackets() <= 4) {
                 // 단, ACK 없는 순수 FIN/NULL/Xmas 스캔 패킷(ackCount == 0)은 보존
